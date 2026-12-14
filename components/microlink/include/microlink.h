@@ -231,6 +231,29 @@ bool microlink_is_connected(const microlink_t *ml);
 uint32_t microlink_get_vpn_ip(const microlink_t *ml);
 
 /**
+ * @brief Get our tailnet IPv6 address
+ *
+ * The control plane assigns one to every node, but the device configures it
+ * on the tunnel (and answers on it) only while it forwards IPv6: built with
+ * CONFIG_ML_ROUTER_IPV6 and advertising an exit node or an IPv6 route.
+ *
+ * @param out    16 bytes, network byte order; filled when true is returned
+ * @param in_use Optional: set to whether the address is configured on the tunnel
+ * @return true if the control plane has assigned an address
+ */
+bool microlink_get_vpn_ip6(const microlink_t *ml, uint8_t out[16], bool *in_use);
+
+/**
+ * @brief Get the DERP relay state
+ *
+ * @param home_region Optional: the home region in use (server-assigned, else
+ *                    the preferred one), 0 before the first netmap
+ * @param connected   Optional: whether the relay connection is up
+ * @return ESP_OK, or ESP_ERR_INVALID_ARG if ml is NULL
+ */
+esp_err_t microlink_get_derp_status(const microlink_t *ml, uint16_t *home_region, bool *connected);
+
+/**
  * @brief Get the login URL of a pending interactive login
  *
  * Without an auth key (auth_key NULL or ""), the control plane answers the

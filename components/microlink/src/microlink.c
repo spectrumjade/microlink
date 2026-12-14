@@ -1036,6 +1036,26 @@ uint32_t microlink_get_vpn_ip(const microlink_t *ml) {
     return ml ? ml->vpn_ip : 0;
 }
 
+bool microlink_get_vpn_ip6(const microlink_t *ml, uint8_t out[16], bool *in_use) {
+    if (in_use) *in_use = false;
+    if (!ml || !out || !ml->has_vpn_ip6) return false;
+    memcpy(out, ml->vpn_ip6, 16);
+#ifdef CONFIG_ML_ROUTER_IPV6
+    /* Same rule as v6fwd_active() in ml_wg_mgr.c */
+    if (in_use) {
+        *in_use = ml_routes_is_exit_node(ml->routes, ml->route_count) || ml->route6_count > 0;
+    }
+#endif
+    return true;
+}
+
+esp_err_t microlink_get_derp_status(const microlink_t *ml, uint16_t *home_region, bool *connected) {
+    if (!ml) return ESP_ERR_INVALID_ARG;
+    if (home_region) *home_region = ml->derp_home_region;
+    if (connected) *connected = ml->derp.connected;
+    return ESP_OK;
+}
+
 int microlink_get_peer_count(const microlink_t *ml) {
     return ml ? ml->peer_count : 0;
 }
