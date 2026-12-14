@@ -570,6 +570,7 @@ menu "MicroLink V2 Configuration"
         config ML_CTRL_TLS
             bool "Connect to control plane over TLS (port 443)"
             default n
+            select ML_CTRL_TLS_SUPPORT
             help
                 Wrap the ts2021 Noise handshake in TLS on port 443 instead
                 of plain TCP on port 80. Required for control planes that
@@ -577,9 +578,23 @@ menu "MicroLink V2 Configuration"
                 The control plane itself is authenticated by the pinned Noise
                 public key; see ML_CTRL_TLS_VERIFY_CERT for the TLS layer.
 
+                This sets the default transport. An application can still
+                choose per instance with microlink_config_t.ctrl_transport.
+
+        config ML_CTRL_TLS_SUPPORT
+            bool "Compile in control plane TLS support"
+            default n
+            help
+                Build the control plane TLS transport without making it the
+                default, so an application can turn it on per instance with
+                microlink_config_t.ctrl_transport = ML_CTRL_TRANSPORT_TLS
+                (e.g. for a Headscale server configured at runtime) while
+                other instances keep plain TCP on port 80. Selected
+                automatically by ML_CTRL_TLS.
+
         config ML_CTRL_TLS_VERIFY_CERT
             bool "Verify the control plane's TLS certificate"
-            depends on ML_CTRL_TLS && MBEDTLS_CERTIFICATE_BUNDLE
+            depends on ML_CTRL_TLS_SUPPORT && MBEDTLS_CERTIFICATE_BUNDLE
             default y
             help
                 Check the control plane's TLS certificate against ESP-IDF's

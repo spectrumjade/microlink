@@ -445,7 +445,7 @@ typedef struct {
 } ml_derp_conn_t;
 
 /* ============================================================================
- * Control Plane TLS State (CONFIG_ML_CTRL_TLS)
+ * Control Plane TLS State (CONFIG_ML_CTRL_TLS_SUPPORT)
  * ========================================================================== */
 
 typedef struct {
@@ -551,7 +551,8 @@ struct microlink_s {
 
     /* Coordination socket (owned exclusively by coord task) */
     int coord_sock;
-#ifdef CONFIG_ML_CTRL_TLS
+    bool ctrl_tls;                      /* Coord connection uses TLS:443 (resolved in init) */
+#ifdef CONFIG_ML_CTRL_TLS_SUPPORT
     ml_coord_tls_t coord_tls;
 #endif
     ml_coord_state_t coord_st;          /* Owned exclusively by coord task */
@@ -740,13 +741,21 @@ bool ml_stun_parse_response(const uint8_t *data, size_t len,
 bool ml_stun_parse_response_ipv6(const uint8_t *data, size_t len,
                                   uint8_t *out_ip6, uint16_t *out_port);
 
-/* ml_coord_tls.c (CONFIG_ML_CTRL_TLS) */
-#ifdef CONFIG_ML_CTRL_TLS
+/* ml_coord_tls.c (CONFIG_ML_CTRL_TLS_SUPPORT). Called only when ml->ctrl_tls,
+ * which microlink_init() never sets without the support compiled in; the
+ * stubs keep the call sites free of #ifdefs. */
+#ifdef CONFIG_ML_CTRL_TLS_SUPPORT
 int ml_coord_tls_handshake(microlink_t *ml, const char *hostname);
 int ml_coord_tls_send(microlink_t *ml, const uint8_t *data, size_t len);
 int ml_coord_tls_recv(microlink_t *ml, uint8_t *buf, size_t len);
 size_t ml_coord_tls_pending(microlink_t *ml);
 void ml_coord_tls_free(microlink_t *ml);
+#else
+static inline int ml_coord_tls_handshake(microlink_t *ml, const char *h) { (void)ml; (void)h; return -1; }
+static inline int ml_coord_tls_send(microlink_t *ml, const uint8_t *d, size_t l) { (void)ml; (void)d; (void)l; return -1; }
+static inline int ml_coord_tls_recv(microlink_t *ml, uint8_t *b, size_t l) { (void)ml; (void)b; (void)l; return -1; }
+static inline size_t ml_coord_tls_pending(microlink_t *ml) { (void)ml; return 0; }
+static inline void ml_coord_tls_free(microlink_t *ml) { (void)ml; }
 #endif
 
 /* ml_noise.c */

@@ -468,6 +468,36 @@ microlink_t *microlink_init(const microlink_config_t *config) {
         ml->ctrl_noise_pubkey_set = true;
     }
 
+    /* Control plane transport */
+    switch (config->ctrl_transport) {
+    case ML_CTRL_TRANSPORT_TLS:
+#ifdef CONFIG_ML_CTRL_TLS_SUPPORT
+        ml->ctrl_tls = true;
+        break;
+#else
+        ESP_LOGE(TAG, "ctrl_transport TLS needs CONFIG_ML_CTRL_TLS_SUPPORT");
+        free(ml);
+        return NULL;
+#endif
+    case ML_CTRL_TRANSPORT_PLAIN:
+        ml->ctrl_tls = false;
+        break;
+    case ML_CTRL_TRANSPORT_DEFAULT:
+#ifdef CONFIG_ML_CTRL_TLS
+        ml->ctrl_tls = true;
+#else
+        ml->ctrl_tls = false;
+#endif
+        break;
+    default:
+        ESP_LOGE(TAG, "Invalid ctrl_transport %d", (int)config->ctrl_transport);
+        free(ml);
+        return NULL;
+    }
+    if (config->ctrl_transport != ML_CTRL_TRANSPORT_DEFAULT) {
+        ESP_LOGI(TAG, "Control plane transport from config: %s", ml->ctrl_tls ? "TLS:443" : "plain:80");
+    }
+
     /* Advertised subnet routes / exit node */
     const char *routes = config->advertise_routes;
 #ifdef CONFIG_ML_ADVERTISE_ROUTES

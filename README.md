@@ -239,7 +239,7 @@ override the Kconfig defaults at runtime.
 | `ML_STOP_TIMEOUT_MS` | 30000 | How long `microlink_stop()` waits. |
 | MicroLink log verbosity | Same as ESP-IDF | Compile-time level for MicroLink's own logs (`ML_LOG_LEVEL_WARN` / `_INFO` / `_DEBUG` / `_VERBOSE`). Warning saves about 17–23 KB of flash. Debug/Verbose messages also need `esp_log_level_set("<tag>", ...)` at run time. |
 | **Credentials** | | `ML_WIFI_SSID`, `ML_WIFI_PASSWORD`, `ML_TAILSCALE_AUTH_KEY`, `ML_DEVICE_NAME` (compiled into the image). |
-| **Control Plane** | | `ML_CTRL_HOST`, `ML_CTRL_TLS`, `ML_CTRL_TLS_VERIFY_CERT` (y), `ML_CTRL_NOISE_PUBKEY_HEX`. |
+| **Control Plane** | | `ML_CTRL_HOST`, `ML_CTRL_TLS`, `ML_CTRL_TLS_SUPPORT` (compile TLS in without making it the default), `ML_CTRL_TLS_VERIFY_CERT` (y), `ML_CTRL_NOISE_PUBKEY_HEX`. |
 | **Cellular Modem** | | `ML_ENABLE_CELLULAR`, board preset, pins, `ML_CELLULAR_APN`, `ML_CELLULAR_SIM_PIN`, `ML_CELLULAR_PPP_USER/PASS`, data mode, `ML_CELLULAR_FAST_BAUD` (0). |
 | **Network Switching** | | `ML_ENABLE_NET_SWITCH`, `ML_NET_SWITCH_WIFI_TIMEOUT_MS` (30000), `ML_NET_SWITCH_HEALTH_INTERVAL_MS` (30000), `ML_NET_SWITCH_FAILBACK_MS` (120000, 0 = no failback): defaults for the `ml_net_switch_config_t` timing fields left at 0. |
 | **HTTP Config Server** | | `ML_ENABLE_CONFIG_HTTPD` (n), `ML_CONFIG_HTTPD_OTA` (n), `ML_CONFIG_HTTPD_PASSWORD`, `ML_CONFIG_HTTPD_ALLOW_LAN` (n), `ML_CONFIG_MAX_ALLOWED_PEERS`. |
@@ -314,6 +314,8 @@ CONFIG_ML_CTRL_TLS=y          # if the server only listens on HTTPS (443)
 ```
 
 (or set `ctrl_host` / `ctrl_noise_pubkey` in `microlink_config_t`; the config UI can set only the host).
+To choose the transport at run time instead, build with `CONFIG_ML_CTRL_TLS_SUPPORT=y` and set
+`ctrl_transport = ML_CTRL_TRANSPORT_TLS` (or `_PLAIN`) in `microlink_config_t`.
 Headscale doesn't answer the initial `Stream=false` map request; MicroLink detects this and switches
 to a streaming fetch automatically (or set `CONFIG_ML_CTRL_STREAMING_MAP_FETCH` /
 `streaming_map_fetch = true` to start that way). Erase NVS (`idf.py erase-flash`, or

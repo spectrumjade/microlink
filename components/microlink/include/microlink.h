@@ -23,6 +23,13 @@ extern "C" {
 /* Opaque handle */
 typedef struct microlink_s microlink_t;
 
+/* Control plane transport (microlink_config_t.ctrl_transport) */
+typedef enum {
+    ML_CTRL_TRANSPORT_DEFAULT = 0,  /* CONFIG_ML_CTRL_TLS decides (TLS:443 or plain:80) */
+    ML_CTRL_TRANSPORT_TLS,          /* TLS on 443; needs CONFIG_ML_CTRL_TLS_SUPPORT */
+    ML_CTRL_TRANSPORT_PLAIN,        /* plain TCP on 80 (Noise still authenticates) */
+} ml_ctrl_transport_t;
+
 /* Configuration */
 typedef struct {
     const char *auth_key;       /* Tailscale auth key (tskey-auth-...) */
@@ -80,6 +87,10 @@ typedef struct {
      * STUN and relay fallback until (or unless) the control plane assigns a
      * home region. 0 = CONFIG_ML_DERP_REGION. See that option's help. */
     uint16_t derp_region;
+
+    /* Control plane transport. DEFAULT follows CONFIG_ML_CTRL_TLS. TLS
+     * without CONFIG_ML_CTRL_TLS_SUPPORT makes microlink_init() fail. */
+    ml_ctrl_transport_t ctrl_transport;
 } microlink_config_t;
 
 /* Peer info (read-only snapshot) */
