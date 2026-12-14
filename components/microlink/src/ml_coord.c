@@ -1055,7 +1055,7 @@ static void add_hostinfo(microlink_t *ml, cJSON *root) {
 
     cJSON *netinfo = cJSON_CreateObject();
     if (netinfo) {
-        cJSON_AddNumberToObject(netinfo, "PreferredDERP", ML_DERP_REGION);
+        cJSON_AddNumberToObject(netinfo, "PreferredDERP", ml->derp_region);
         if (ml->stun_nat_checked) {
             cJSON_AddBoolToObject(netinfo, "MappingVariesByDestIP", ml->nat_mapping_varies);
         }
@@ -1433,8 +1433,8 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
         }
         /* Fallback: if server didn't assign a DERP region, use our configured default */
         if (ml->derp_home_region == 0) {
-            ml->derp_home_region = ML_DERP_REGION;
-            ESP_LOGI(TAG, "Home DERP region: %d (default)", ML_DERP_REGION);
+            ml->derp_home_region = ml->derp_region;
+            ESP_LOGI(TAG, "Home DERP region: %d (default)", ml->derp_region);
         }
         cJSON *self_key = cJSON_GetObjectItem(node, "Key");
         if (self_key && self_key->valuestring) {
@@ -1896,8 +1896,8 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
     }
     /* Fallback: if server didn't assign a DERP region, use our configured default */
     if (ml->derp_home_region == 0) {
-        ml->derp_home_region = ML_DERP_REGION;
-        ESP_LOGI(TAG, "Home DERP region: %d (default)", ML_DERP_REGION);
+        ml->derp_home_region = ml->derp_region;
+        ESP_LOGI(TAG, "Home DERP region: %d (default)", ml->derp_region);
     }
     cJSON *self_key = cJSON_GetObjectItem(node, "Key");
     if (self_key && self_key->valuestring) {

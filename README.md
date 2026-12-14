@@ -227,7 +227,7 @@ override the Kconfig defaults at runtime.
 | Option | Default | Notes |
 |---|---|---|
 | `ML_MAX_PEERS` | 16 | Peers tracked (and WireGuard tunnels), 1–64. |
-| `ML_DERP_REGION` | 9 | Home DERP region advertised to the control plane. |
+| `ML_DERP_REGION` | 9 | Home DERP region advertised to the control plane (runtime override: `microlink_config_t.derp_region`). |
 | `ML_DERP_VERIFY_CERT` | y | Verify DERP TLS certificates against the ESP-IDF CA bundle. |
 | `ML_PRIORITY_PEER_IP` | "" | Same as `priority_peer_ip`. |
 | `ML_NVS_MAX_PEERS` | 64 | Peers cached in NVS (92 bytes each). |

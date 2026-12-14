@@ -600,7 +600,8 @@ struct microlink_s {
     /* DERP map (parsed from MapResponse, owned by coord task) */
     ml_derp_region_t derp_regions[ML_MAX_DERP_REGIONS];
     uint8_t derp_region_count;
-    uint16_t derp_home_region;      /* Our PreferredDERP region */
+    uint16_t derp_home_region;      /* Home region in use (server-assigned or derp_region) */
+    uint16_t derp_region;           /* Preferred region: config.derp_region or ML_DERP_REGION */
 
     /* Key expiry (parsed from MapResponse self-node) */
     int64_t key_expiry_epoch;       /* Unix epoch seconds, 0 = no expiry */

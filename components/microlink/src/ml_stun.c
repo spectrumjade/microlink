@@ -154,7 +154,7 @@ esp_err_t ml_stun_resolve_servers(microlink_t *ml) {
 
     if (ml->derp_region_count > 0) {
         /* Find home region (derp_home_region) or fallback to first region */
-        uint16_t target_region = ml->derp_home_region ? ml->derp_home_region : ML_DERP_REGION;
+        uint16_t target_region = ml->derp_home_region ? ml->derp_home_region : ml->derp_region;
         for (int i = 0; i < ml->derp_region_count; i++) {
             if (ml->derp_regions[i].region_id == target_region &&
                 ml->derp_regions[i].node_count > 0 &&

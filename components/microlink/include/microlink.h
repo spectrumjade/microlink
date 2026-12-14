@@ -75,6 +75,11 @@ typedef struct {
      * Tailscale's default. NULL = CONFIG_ML_ADVERTISE_ROUTES. The string
      * must stay valid until microlink_init() returns. */
     const char *advertise_routes;
+
+    /* Preferred DERP region ID: sent as NetInfo.PreferredDERP, and used for
+     * STUN and relay fallback until (or unless) the control plane assigns a
+     * home region. 0 = CONFIG_ML_DERP_REGION. See that option's help. */
+    uint16_t derp_region;
 } microlink_config_t;
 
 /* Peer info (read-only snapshot) */

@@ -68,6 +68,9 @@ menu "MicroLink V2 Configuration"
             N (code): ...`, printed once the initial MapResponse is parsed) -
             e.g. 4 = Frankfurt, 14 = Amsterdam, 18 = Paris.
 
+            Applications can override this per instance at runtime with
+            microlink_config_t.derp_region (0 keeps this value).
+
     config ML_PRIORITY_PEER_IP
         string "Priority peer VPN IP"
         default ""

@@ -442,6 +442,8 @@ microlink_t *microlink_init(const microlink_config_t *config) {
     if (ml->config.max_peers == 0) ml->config.max_peers = ML_MAX_PEERS;
     if (ml->config.max_peers > ML_MAX_PEERS) ml->config.max_peers = ML_MAX_PEERS;
     ml->config.enable_derp = true;  /* Always need DERP for relay */
+    ml->derp_region = config->derp_region ? config->derp_region : ML_DERP_REGION;
+    if (config->derp_region) ESP_LOGI(TAG, "Preferred DERP region from config: %u", ml->derp_region);
 #ifdef CONFIG_ML_CTRL_STREAMING_MAP_FETCH
     ml->config.streaming_map_fetch = true;
 #endif

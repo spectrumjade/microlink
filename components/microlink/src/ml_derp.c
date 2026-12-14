@@ -792,7 +792,7 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
     const char *derp_host = ML_DERP_HOST;
     int derp_port = ML_DERP_PORT;
     /* Track the region actually used, for logging (differs from HomeDERP on fallback) */
-    uint16_t derp_region_used = ml->derp_home_region ? ml->derp_home_region : ML_DERP_REGION;
+    uint16_t derp_region_used = ml->derp_home_region ? ml->derp_home_region : ml->derp_region;
     bool node_selected = false;
 
     if (ml->derp_region_count > 0 && ml->derp_home_region > 0) {
