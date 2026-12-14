@@ -404,6 +404,7 @@ typedef struct {
 typedef struct {
     uint16_t region_id;
     char code[8];           /* e.g. "dfw", "nyc", "sfo" */
+    char name[32];          /* RegionName, e.g. "Dallas" ("" if not sent) */
     ml_derp_node_t nodes[ML_MAX_DERP_NODES];
     uint8_t node_count;
     bool avoid;             /* true if region should be avoided */
@@ -597,6 +598,10 @@ struct microlink_s {
     uint16_t stun_secondary_port;   /* Mapped port from second STUN server */
     bool stun_nat_checked;          /* true if symmetric NAT check completed */
     bool nat_mapping_varies;        /* true = symmetric NAT (direct won't work) */
+
+    /* Our own MagicDNS name (Node.Name without the trailing dot, e.g.
+     * "device.tail1234.ts.net"); "" until the control plane sends it */
+    char self_dns_name[128];
 
     /* DERP map (parsed from MapResponse, owned by coord task) */
     ml_derp_region_t derp_regions[ML_MAX_DERP_REGIONS];

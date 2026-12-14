@@ -253,6 +253,39 @@ bool microlink_get_vpn_ip6(const microlink_t *ml, uint8_t out[16], bool *in_use)
  */
 esp_err_t microlink_get_derp_status(const microlink_t *ml, uint16_t *home_region, bool *connected);
 
+/** One region of the DERP map the control plane sent */
+typedef struct {
+    uint16_t id;            /**< RegionID (the value of microlink_config_t.derp_region) */
+    char code[8];           /**< RegionCode, e.g. "nyc" */
+    char name[32];          /**< RegionName, e.g. "New York City" ("" if not sent) */
+    bool avoid;             /**< The control plane asks clients not to use it as home */
+} microlink_derp_region_info_t;
+
+/**
+ * @brief Copy the regions of the current DERP map
+ *
+ * Empty until the first netmap. The map is replaced when the control plane
+ * sends a new one: a call that races with that may see a mix, so treat the
+ * result as a display hint and call again later.
+ *
+ * @param out Array of at least max entries
+ * @param max Capacity of out
+ * @return Number of regions copied (0 if ml or out is NULL)
+ */
+int microlink_get_derp_regions(const microlink_t *ml, microlink_derp_region_info_t *out, int max);
+
+/**
+ * @brief Get this device's own MagicDNS name
+ *
+ * The node's full name in the tailnet without the trailing dot, e.g.
+ * "device.tail1234.ts.net", as the control plane sent it.
+ *
+ * @param buf Receives the name (NUL-terminated, truncated to len)
+ * @param len Size of buf
+ * @return true if a name is known
+ */
+bool microlink_get_self_dns_name(const microlink_t *ml, char *buf, size_t len);
+
 /**
  * @brief Get the login URL of a pending interactive login
  *

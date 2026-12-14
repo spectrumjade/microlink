@@ -1056,6 +1056,31 @@ esp_err_t microlink_get_derp_status(const microlink_t *ml, uint16_t *home_region
     return ESP_OK;
 }
 
+int microlink_get_derp_regions(const microlink_t *ml, microlink_derp_region_info_t *out, int max) {
+    if (!ml || !out || max <= 0) return 0;
+    int n = ml->derp_region_count;
+    if (n > ML_MAX_DERP_REGIONS) n = ML_MAX_DERP_REGIONS;
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) {
+        const ml_derp_region_t *r = &ml->derp_regions[i];
+        memset(&out[i], 0, sizeof(out[i]));
+        out[i].id = r->region_id;
+        strncpy(out[i].code, r->code, sizeof(out[i].code) - 1);
+        strncpy(out[i].name, r->name, sizeof(out[i].name) - 1);
+        out[i].avoid = r->avoid;
+    }
+    return n;
+}
+
+bool microlink_get_self_dns_name(const microlink_t *ml, char *buf, size_t len) {
+    if (!buf || len == 0) return false;
+    buf[0] = '\0';
+    if (!ml || !ml->self_dns_name[0]) return false;
+    strncpy(buf, ml->self_dns_name, len - 1);
+    buf[len - 1] = '\0';
+    return buf[0] != '\0';
+}
+
 int microlink_get_peer_count(const microlink_t *ml) {
     return ml ? ml->peer_count : 0;
 }

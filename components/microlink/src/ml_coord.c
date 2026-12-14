@@ -1013,6 +1013,23 @@ static bool auth_url_ok(const char *url) {
 }
 
 /* The IPv6 entry of a node's Addresses ("fd7a:.../128"), if any. */
+/* Keep our own MagicDNS name (Node.Name, an FQDN with a trailing dot) for
+ * microlink_get_self_dns_name(). Every MapResponse carrying a Node updates
+ * it, so a rename in the admin console shows up without a restart. */
+static void store_self_dns_name(microlink_t *ml, cJSON *node) {
+    cJSON *name = cJSON_GetObjectItem(node, "Name");
+    if (!name || !cJSON_IsString(name) || !name->valuestring) return;
+    char buf[sizeof(ml->self_dns_name)];
+    strncpy(buf, name->valuestring, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    size_t n = strlen(buf);
+    if (n > 0 && buf[n - 1] == '.') buf[n - 1] = '\0';
+    if (strcmp(buf, ml->self_dns_name) != 0) {
+        memcpy(ml->self_dns_name, buf, sizeof(buf));
+        ESP_LOGI(TAG, "Our MagicDNS name: %s", ml->self_dns_name[0] ? ml->self_dns_name : "(none)");
+    }
+}
+
 static bool addresses_ip6(const cJSON *addresses, uint8_t out[16]) {
     const cJSON *a;
     cJSON_ArrayForEach(a, addresses) {
@@ -1387,6 +1404,7 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
     /* Extract our VPN IP from Node.Addresses */
     cJSON *node = cJSON_GetObjectItem(resp_json, "Node");
     if (node) {
+        store_self_dns_name(ml, node);
         cJSON *addresses = cJSON_GetObjectItem(node, "Addresses");
         if (addresses && addresses_ip6(addresses, ml->vpn_ip6)) ml->has_vpn_ip6 = true;
         if (addresses && cJSON_GetArraySize(addresses) > 0) {
@@ -1846,6 +1864,7 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
 static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
     cJSON *node = cJSON_GetObjectItem(map_json, "Node");
     if (!node) return;
+    store_self_dns_name(ml, node);
 
     /* Extract VPN IP if not already set */
     if (ml->vpn_ip == 0) {
@@ -1959,6 +1978,11 @@ static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
             strncpy(r->code, rcode->valuestring, sizeof(r->code) - 1);
         }
 
+        cJSON *rname = cJSON_GetObjectItem(region_obj, "RegionName");
+        if (rname && cJSON_IsString(rname) && rname->valuestring) {
+            strncpy(r->name, rname->valuestring, sizeof(r->name) - 1);
+        }
+
         cJSON *avoid = cJSON_GetObjectItem(region_obj, "Avoid");
         if (avoid && cJSON_IsTrue(avoid)) r->avoid = true;
 
@@ -1999,8 +2023,8 @@ static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
             }
         }
 
-        ESP_LOGI(TAG, "  DERP region %d (%s): %d nodes%s",
-                 r->region_id, r->code, r->node_count,
+        ESP_LOGI(TAG, "  DERP region %d (%s, %s): %d nodes%s",
+                 r->region_id, r->code, r->name, r->node_count,
                  r->avoid ? " [avoid]" : "");
         for (int ni = 0; ni < r->node_count; ni++) {
             ESP_LOGI(TAG, "    node: %s (v4=%s v6=%s stun=%d derp=%d%s)",
@@ -2496,6 +2520,7 @@ static void lp_handle_message(microlink_t *ml, const char *json, size_t len) {
     /* Update VPN IP if present */
     cJSON *node = cJSON_GetObjectItem(update_json, "Node");
     if (node) {
+        store_self_dns_name(ml, node);
         cJSON *addresses = cJSON_GetObjectItem(node, "Addresses");
         if (addresses && addresses_ip6(addresses, ml->vpn_ip6)) ml->has_vpn_ip6 = true;
         if (addresses && cJSON_GetArraySize(addresses) > 0) {
