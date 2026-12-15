@@ -88,6 +88,11 @@ foreach(opt O2 Os)
   add_test(NAME crypto_kat_${opt} COMMAND test_crypto_kat_${opt})
 endforeach()
 
+# Peer endpoint addresses (no dependencies).
+add_executable(test_endpoint test_endpoint.c ${ML_SRC}/src/ml_endpoint.c)
+target_include_directories(test_endpoint PRIVATE ${ML_SRC}/include)
+add_test(NAME endpoint COMMAND test_endpoint)
+
 # Exit-node IPv6 masquerading (no dependencies).
 add_executable(test_nat66 test_nat66.c ${ML_SRC}/src/ml_nat66.c)
 target_include_directories(test_nat66 PRIVATE ${ML_SRC}/include)

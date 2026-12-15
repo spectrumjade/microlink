@@ -151,6 +151,7 @@ esp_err_t ml_stun_resolve_servers(microlink_t *ml) {
     /* Determine primary STUN host — use parsed DERPMap home region if available */
     const char *primary_host = ML_STUN_PRIMARY_HOST;
     uint16_t primary_port = ML_STUN_PRIMARY_PORT;
+    static const uint8_t zero16[16] = {0};
 
     if (ml->derp_region_count > 0) {
         /* Find home region (derp_home_region) or fallback to first region */
@@ -181,7 +182,6 @@ esp_err_t ml_stun_resolve_servers(microlink_t *ml) {
     }
 
     /* Resolve primary: Tailscale DERP STUN server (if not already resolved from DERPMap IPv4) */
-    static const uint8_t zero16[16] = {0};
     if (ml->stun_primary_ip == 0 && memcmp(ml->stun_primary_ip6, zero16, 16) == 0) {
         char port_str[6];
         snprintf(port_str, sizeof(port_str), "%u", primary_port);
@@ -492,12 +492,35 @@ static esp_err_t ensure_stun_socket6(microlink_t *ml) {
     return ESP_OK;
 }
 
+/* The servers are resolved before the first DERP map arrives, and by name that
+ * gives one address family. Take the home region's IPv6 address from the map
+ * once there is one. */
+bool ml_stun_have_server6(microlink_t *ml) {
+    static const uint8_t zero16[16] = {0};
+    if (memcmp(ml->stun_primary_ip6, zero16, 16) != 0) return true;
+    uint16_t home = ml->derp_home_region ? ml->derp_home_region : ml->derp_region;
+    for (int i = 0; i < ml->derp_region_count; i++) {
+        const ml_derp_region_t *r = &ml->derp_regions[i];
+        if (r->region_id != home) continue;
+        for (int n = 0; n < r->node_count; n++) {
+            if (r->nodes[n].ipv6[0] && inet_pton(AF_INET6, r->nodes[n].ipv6, ml->stun_primary_ip6) == 1) return true;
+        }
+    }
+    return false;
+}
+
 esp_err_t ml_stun_send_probe_ipv6(microlink_t *ml, const uint8_t *server_ip6, uint16_t port) {
     /* Check for zero address */
     static const uint8_t zero16[16] = {0};
     if (memcmp(server_ip6, zero16, 16) == 0) return ESP_ERR_INVALID_ARG;
 
-    if (ensure_stun_socket6(ml) != ESP_OK) return ESP_FAIL;
+    /* From the socket that carries the traffic, as for IPv4: its port is the
+     * one peers must reach, and the probe opens the firewall for it. */
+    int sock = ml->disco_sock6;
+    if (sock < 0) {
+        if (ensure_stun_socket6(ml) != ESP_OK) return ESP_FAIL;
+        sock = ml->stun_sock6;
+    }
 
     struct sockaddr_in6 dest = {
         .sin6_family = AF_INET6,
@@ -510,7 +533,7 @@ esp_err_t ml_stun_send_probe_ipv6(microlink_t *ml, const uint8_t *server_ip6, ui
     size_t req_len = build_stun_request(request, txid_v6);
     txid_v6_valid = true;
 
-    int n = ml_sendto(ml->stun_sock6, request, req_len, 0,
+    int n = ml_sendto(sock, request, req_len, 0,
                    (struct sockaddr *)&dest, sizeof(dest));
     if (n < 0) {
         /* ENETUNREACH/ENOTSUP expected on IPv4-only networks */

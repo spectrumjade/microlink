@@ -107,8 +107,7 @@ static void zc_pcb_recv_cb(void *arg, struct udp_pcb *pcb,
             ml_rx_packet_t pkt = {
                 .data = pkt_data,
                 .len = len,
-                .src_ip = ntohl(ip_addr_get_ip4_u32(addr)),
-                .src_port = port,
+                .src = ml_ep_from_v4(ntohl(ip_addr_get_ip4_u32(addr)), port),
                 .via_derp = false,
             };
             if (xQueueSend(ml->stun_rx_queue, &pkt, 0) != pdTRUE) {

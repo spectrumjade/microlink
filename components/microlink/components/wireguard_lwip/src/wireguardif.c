@@ -179,12 +179,8 @@ static void wireguardif_mark_link_down(struct netif *netif) {
 }
 
 
-// The underlay is IPv4-only for now: every output path reads the destination
-// with ip4_addr_get_u32(ip_2_ip4(...)), so an IPv6 endpoint would become a
-// garbage IPv4 destination. Refuse IPv6 endpoints until that is implemented
-// (all current callers only ever pass IPv4).
 static bool wg_endpoint_usable(const ip_addr_t *addr) {
-	return IP_IS_V4(addr) && wg_endpoint_is_valid_underlay(addr);
+	return wg_endpoint_is_valid_underlay(addr);
 }
 
 // Caller holds the state lock.
@@ -268,8 +264,7 @@ static err_t wireguardif_dest_output(struct netif *netif, struct pbuf *q, const 
 
 	// Zero-copy magicsock output: hand the encrypted pbuf over untouched.
 	if (pbuf_fn) {
-		uint32_t dest_ip = ip4_addr_get_u32(ip_2_ip4(&dest->ip));
-		return pbuf_fn(dest_ip, dest->port, q, __atomic_load_n(&device->udp_output_pbuf_ctx, __ATOMIC_ACQUIRE));
+		return pbuf_fn(&dest->ip, dest->port, q, __atomic_load_n(&device->udp_output_pbuf_ctx, __ATOMIC_ACQUIRE));
 	}
 
 	// In magicsock mode, use external UDP output callback
@@ -282,12 +277,10 @@ static err_t wireguardif_dest_output(struct netif *netif, struct pbuf *q, const 
 			WG_DEBUG("[WG_OUT] mem_malloc OK, copying pbuf");
 		
 			pbuf_copy_partial(q, data, q->tot_len, 0);
-			// Convert lwIP IP address to network byte order uint32_t
-			uint32_t dest_ip = ip4_addr_get_u32(ip_2_ip4(&dest->ip));
-			WG_DEBUG("[WG_OUT] Calling udp_output_fn, dest_ip=0x%08lx port=%u len=%u",
-			       (unsigned long)dest_ip, dest->port, (unsigned)q->tot_len);
+			WG_DEBUG("[WG_OUT] Calling udp_output_fn, dest_ip=%s port=%u len=%u",
+			       ipaddr_ntoa(&dest->ip), dest->port, (unsigned)q->tot_len);
 		
-			err_t result = udp_fn(dest_ip, dest->port, data, q->tot_len, __atomic_load_n(&device->udp_output_ctx, __ATOMIC_ACQUIRE));
+			err_t result = udp_fn(&dest->ip, dest->port, data, q->tot_len, __atomic_load_n(&device->udp_output_ctx, __ATOMIC_ACQUIRE));
 			WG_DEBUG("[WG_OUT] udp_output_fn returned %d", result);
 		
 			mem_free(data);
@@ -313,8 +306,7 @@ static err_t wireguardif_device_output(struct wireguard_device *device, struct p
 	wireguard_udp_output_pbuf_fn pbuf_fn = __atomic_load_n(&device->udp_output_pbuf_fn, __ATOMIC_ACQUIRE);
 	wireguard_udp_output_fn udp_fn = __atomic_load_n(&device->udp_output_fn, __ATOMIC_ACQUIRE);
 	if (pbuf_fn) {
-		uint32_t dest_ip = ip4_addr_get_u32(ip_2_ip4(ipaddr));
-		return pbuf_fn(dest_ip, port, q, __atomic_load_n(&device->udp_output_pbuf_ctx, __ATOMIC_ACQUIRE));
+		return pbuf_fn(ipaddr, port, q, __atomic_load_n(&device->udp_output_pbuf_ctx, __ATOMIC_ACQUIRE));
 	}
 
 	// In magicsock mode, use external UDP output callback
@@ -322,8 +314,7 @@ static err_t wireguardif_device_output(struct wireguard_device *device, struct p
 		uint8_t *data = (uint8_t *)mem_malloc(q->tot_len);
 		if (data) {
 			pbuf_copy_partial(q, data, q->tot_len, 0);
-			uint32_t dest_ip = ip4_addr_get_u32(ip_2_ip4(ipaddr));
-			err_t result = udp_fn(dest_ip, port, data, q->tot_len, __atomic_load_n(&device->udp_output_ctx, __ATOMIC_ACQUIRE));
+			err_t result = udp_fn(ipaddr, port, data, q->tot_len, __atomic_load_n(&device->udp_output_ctx, __ATOMIC_ACQUIRE));
 			mem_free(data);
 			return result;
 		}

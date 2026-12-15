@@ -1612,17 +1612,7 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
             cJSON *ep;
             cJSON_ArrayForEach(ep, endpoints) {
                 if (ep_count >= ML_MAX_ENDPOINTS) break;
-                if (ep->valuestring) {
-                    unsigned ea, eb, ec, ed, eport;
-                    if (sscanf(ep->valuestring, "%u.%u.%u.%u:%u",
-                               &ea, &eb, &ec, &ed, &eport) == 5) {
-                        update->endpoints[ep_count].ip =
-                            (ea << 24) | (eb << 16) | (ec << 8) | ed;
-                        update->endpoints[ep_count].port = (uint16_t)eport;
-                        update->endpoints[ep_count].is_ipv6 = false;
-                        ep_count++;
-                    }
-                }
+                if (ml_ep_parse(ep->valuestring, &update->endpoints[ep_count])) ep_count++;
             }
             update->endpoint_count = ep_count;
         }
@@ -1770,17 +1760,7 @@ check_removed:
                         cJSON *ep;
                         cJSON_ArrayForEach(ep, endpoints) {
                             if (ep_count >= ML_MAX_ENDPOINTS) break;
-                            if (ep->valuestring) {
-                                unsigned ea, eb, ec, ed, eport;
-                                if (sscanf(ep->valuestring, "%u.%u.%u.%u:%u",
-                                           &ea, &eb, &ec, &ed, &eport) == 5) {
-                                    update->endpoints[ep_count].ip =
-                                        (ea << 24) | (eb << 16) | (ec << 8) | ed;
-                                    update->endpoints[ep_count].port = (uint16_t)eport;
-                                    update->endpoints[ep_count].is_ipv6 = false;
-                                    ep_count++;
-                                }
-                            }
+                            if (ml_ep_parse(ep->valuestring, &update->endpoints[ep_count])) ep_count++;
                         }
                         update->endpoint_count = ep_count;
                     }
@@ -3100,12 +3080,7 @@ void ml_coord_task(void *arg) {
                 ml_stun_send_probe(ml, ML_STUN_PRIMARY_HOST, ML_STUN_PRIMARY_PORT);
             }
             /* Also send IPv6 STUN probe if resolved */
-            {
-                static const uint8_t zero16[16] = {0};
-                if (memcmp(ml->stun_primary_ip6, zero16, 16) != 0) {
-                    ml_stun_send_probe_ipv6(ml, ml->stun_primary_ip6, ML_STUN_PRIMARY_PORT);
-                }
-            }
+            if (ml_stun_have_server6(ml)) ml_stun_send_probe_ipv6(ml, ml->stun_primary_ip6, ML_STUN_PRIMARY_PORT);
             state = COORD_DNS_RESOLVE;
             break;
 
@@ -3308,6 +3283,7 @@ void ml_coord_task(void *arg) {
                     uint32_t pub_ip;
                     uint16_t pub_port;
                     bool parsed = false;
+                    bool ep_changed = true;
 
                     /* Try IPv4 parse first */
                     if (ml_stun_parse_response(stun_pkt.data, stun_pkt.len,
@@ -3352,20 +3328,18 @@ void ml_coord_task(void *arg) {
                         uint16_t port6;
                         if (ml_stun_parse_response_ipv6(stun_pkt.data, stun_pkt.len,
                                                          ip6, &port6)) {
+                            ep_changed = !ml->stun_has_ipv6 || port6 != ml->stun_public_port6 ||
+                                         memcmp(ml->stun_public_ip6, ip6, 16) != 0;
                             memcpy(ml->stun_public_ip6, ip6, 16);
                             ml->stun_public_port6 = port6;
                             ml->stun_has_ipv6 = true;
-                            /* Use IPv6 port for NAT detection if no IPv4 result yet */
-                            if (ml->stun_public_port == 0) {
-                                ml->stun_public_port = port6;
-                            }
-                            ml->stun_retry_count = 0;  /* Got a result, stop retrying */
-                            ESP_LOGD(TAG, "STUN IPv6 result obtained, port %u", port6);
-                            /* Trigger NAT type check if not done yet */
-                            if (!ml->stun_nat_checked && ml->stun_fallback_ip) {
-                                ml_stun_send_probe_to(ml, ml->stun_fallback_ip,
-                                                       ML_STUN_FALLBACK_PORT);
-                                ESP_LOGI(TAG, "Sent STUN to fallback for NAT type detection");
+                            /* The IPv4 probe has its own retries and NAT type
+                             * check: only stop retrying if there is none. */
+                            if (!ml->stun_primary_ip && !ml->stun_fallback_ip) ml->stun_retry_count = 0;
+                            if (ep_changed) {
+                                char ebuf[ML_EP_STRLEN];
+                                ml_ep_t ep6 = ml_ep_from_v6(ip6, port6);
+                                ESP_LOGI(TAG, "Public IPv6 endpoint: %s", ml_ep_format(&ep6, ebuf));
                             }
                             parsed = true;
                         }
@@ -3376,7 +3350,7 @@ void ml_coord_task(void *arg) {
                         /* Send endpoint update to control plane immediately.
                          * With Version >= 68, Stream=true MapRequests have endpoints
                          * IGNORED, so we need this separate Stream=false request. */
-                        do_send_endpoint_update(ml, &noise);
+                        if (ep_changed) do_send_endpoint_update(ml, &noise);
                     }
                     free(stun_pkt.data);
                 }
@@ -3421,12 +3395,7 @@ void ml_coord_task(void *arg) {
                         ml_stun_send_probe(ml, ML_STUN_PRIMARY_HOST, ML_STUN_PRIMARY_PORT);
                     }
                     /* IPv6 probe (alongside IPv4) */
-                    {
-                        static const uint8_t zero16[16] = {0};
-                        if (memcmp(ml->stun_primary_ip6, zero16, 16) != 0) {
-                            ml_stun_send_probe_ipv6(ml, ml->stun_primary_ip6, ML_STUN_PRIMARY_PORT);
-                        }
-                    }
+                    if (ml_stun_have_server6(ml)) ml_stun_send_probe_ipv6(ml, ml->stun_primary_ip6, ML_STUN_PRIMARY_PORT);
                     last_stun_ms = now;
                 }
 

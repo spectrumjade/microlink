@@ -200,9 +200,10 @@ esp_err_t ml_peer_nvs_save(const ml_peer_t *peer) {
     /* Store up to 2 endpoints */
     int stored = 0;
     for (int i = 0; i < peer->endpoint_count && stored < 2; i++) {
-        if (!peer->endpoints[i].is_ipv6 && peer->endpoints[i].ip != 0) {
-            entry.endpoints[stored].ip = peer->endpoints[i].ip;
-            entry.endpoints[stored].port = peer->endpoints[i].port;
+        const ml_ep_t *ep = &peer->endpoints[i].ep;
+        if (ml_ep_is_v4(ep) && ml_ep_is_set(ep)) {
+            entry.endpoints[stored].ip = ml_ep_v4(ep);
+            entry.endpoints[stored].port = ep->port;
             stored++;
         }
     }
@@ -295,9 +296,7 @@ int ml_peer_nvs_load_all(ml_peer_t *peers, int max_peers) {
                 continue;
             }
             int k = p->endpoint_count++;
-            p->endpoints[k].ip = entry->endpoints[j].ip;
-            p->endpoints[k].port = entry->endpoints[j].port;
-            p->endpoints[k].is_ipv6 = false;
+            p->endpoints[k].ep = ml_ep_from_v4(entry->endpoints[j].ip, entry->endpoints[j].port);
         }
 
         loaded++;

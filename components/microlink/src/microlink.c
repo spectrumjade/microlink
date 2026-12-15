@@ -276,6 +276,34 @@ static void ml_drain_queues(microlink_t *ml) {
     if (dropped) ESP_LOGI(TAG, "Freed %d queued buffers", dropped);
 }
 
+/* The IPv6 twin of disco_sock4: direct paths over IPv6 need no NAT traversal,
+ * only both ends opening their firewalls. Same port, because WireGuard output
+ * (s_wg_output_pcb6) sends from it. Without IPv6 it just stays closed. */
+static void ml_open_disco_sock6(microlink_t *ml) {
+#if CONFIG_LWIP_IPV6
+    if (ml_at_socket_is_ready()) return;    /* cellular modem sockets: no direct paths */
+    int s = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+    if (s < 0) {
+        ESP_LOGW(TAG, "No IPv6 DISCO socket (errno=%d)", errno);
+        return;
+    }
+    int one = 1;
+    struct sockaddr_in6 addr = { .sin6_family = AF_INET6, .sin6_port = htons(51820) };
+    if (setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one)) != 0 ||
+        bind(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        ESP_LOGW(TAG, "Failed to bind the IPv6 DISCO socket (errno=%d)", errno);
+        close(s);
+        return;
+    }
+    int tos = 0xB8;     /* as disco_sock4 */
+    setsockopt(s, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+    ml->disco_sock6 = s;
+#else
+    (void)ml;
+#endif
+}
+
 /* Release what one start/stop run owns and reset per-run state so the next
  * microlink_start() begins clean. Precondition: no task is running. */
 static void ml_release_run_resources(microlink_t *ml) {
@@ -757,6 +785,7 @@ bsd_socket_fallback:
 skip_bsd_socket:
     ;
 #endif
+    ml_open_disco_sock6(ml);
 
     /* Create tasks. Each liveness bit goes up before its create: from the
      * moment the task exists it may hold the context, and only the task may
@@ -821,19 +850,23 @@ esp_err_t microlink_rebind(microlink_t *ml) {
      * Closing a socket while another thread has it in select() deadlocks
      * on lwIP's global socket lock. */
     int old_disco = ml->disco_sock4;
+    int old_disco6 = ml->disco_sock6;
     int old_stun = ml->stun_sock;
     int old_stun6 = ml->stun_sock6;
 
     /* Invalidate — net_io_task will skip these on next iteration */
     ml->disco_sock4 = -1;
+    ml->disco_sock6 = -1;
     ml->stun_sock = -1;
     ml->stun_sock6 = -1;
+    ml->stun_has_ipv6 = false;      /* the new network may have none */
 
     /* Wait for net_io_task select() to cycle out (50ms timeout + margin) */
     vTaskDelay(pdMS_TO_TICKS(100));
 
     /* Now safe to close the old FDs */
     if (old_disco >= 0) ml_close_sock(old_disco);
+    if (old_disco6 >= 0) ml_close_sock(old_disco6);
     if (old_stun >= 0) ml_close_sock(old_stun);
     if (old_stun6 >= 0) ml_close_sock(old_stun6);
     ESP_LOGI(TAG, "Rebind: closed DISCO + STUN sockets");
@@ -856,7 +889,8 @@ esp_err_t microlink_rebind(microlink_t *ml) {
     /* Step 4: Brief delay for coord/DERP to process reconnect signals */
     vTaskDelay(pdMS_TO_TICKS(200));
 
-    /* Step 5: Recreate DISCO UDP socket on the new interface */
+    /* Step 5: Recreate the DISCO UDP sockets on the new interface */
+    ml_open_disco_sock6(ml);
 #ifdef CONFIG_ML_ZERO_COPY_WG
     ml_zerocopy_deinit(ml);
     if (ml_zerocopy_init(ml) == ESP_OK) {

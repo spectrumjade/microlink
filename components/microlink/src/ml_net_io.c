@@ -50,18 +50,16 @@ static pkt_type_t classify_packet(const uint8_t *data, size_t len) {
 }
 
 static void route_udp_packet(microlink_t *ml, uint8_t *data, size_t len,
-                              uint32_t src_ip, uint16_t src_port) {
+                              const ml_ep_t *src) {
     pkt_type_t type = classify_packet(data, len);
 
     /* Per-packet trace, kept at DEBUG. At INFO this line is emitted for every
      * tunnelled packet, and the UART write blocks the receive task for roughly
      * 6 ms per packet at 115200 baud — on its own that caps the datapath at
      * ~165 pps and backs the lwIP UDP mailbox up behind it. */
-    ESP_LOGD(TAG, "UDP RX: %d bytes from %d.%d.%d.%d:%d type=%s hdr=%02x",
-             (int)len,
-             (int)((src_ip >> 24) & 0xFF), (int)((src_ip >> 16) & 0xFF),
-             (int)((src_ip >> 8) & 0xFF), (int)(src_ip & 0xFF),
-             (int)src_port,
+    char ebuf[ML_EP_STRLEN];
+    ESP_LOGD(TAG, "UDP RX: %d bytes from %s type=%s hdr=%02x",
+             (int)len, ml_ep_format(src, ebuf),
              type == PKT_DISCO ? "DISCO" : type == PKT_STUN ? "STUN" :
              type == PKT_WIREGUARD ? "WG" : "UNK",
              len > 0 ? data[0] : 0xFF);
@@ -69,8 +67,7 @@ static void route_udp_packet(microlink_t *ml, uint8_t *data, size_t len,
     ml_rx_packet_t pkt = {
         .data = data,
         .len = len,
-        .src_ip = src_ip,
-        .src_port = src_port,
+        .src = *src,
         .via_derp = false,
     };
 
@@ -100,6 +97,31 @@ static void route_udp_packet(microlink_t *ml, uint8_t *data, size_t len,
     }
 }
 
+/* Read what is waiting on a DISCO/WireGuard socket. It carries every
+ * tunnelled packet, so drain it rather than taking one datagram per select()
+ * round: that put a full select() and a scheduler round trip in front of each
+ * packet. Bounded so one busy socket cannot starve the rest of the loop. */
+static void drain_disco_socket(microlink_t *ml, int sock, uint8_t *buf, size_t cap) {
+    for (int drained = 0; drained < 32; drained++) {
+        struct sockaddr_storage from;
+        socklen_t from_len = sizeof(from);
+        int n = ml_recvfrom(sock, buf, cap, MSG_DONTWAIT, (struct sockaddr *)&from, &from_len);
+        if (n <= 0) break;
+        ml_ep_t src;
+        if (from.ss_family == AF_INET6) {
+            const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)&from;
+            src = ml_ep_from_v6((const uint8_t *)&a->sin6_addr, ntohs(a->sin6_port));
+        } else {
+            const struct sockaddr_in *a = (const struct sockaddr_in *)&from;
+            src = ml_ep_from_v4(ntohl(a->sin_addr.s_addr), ntohs(a->sin_port));
+        }
+        uint8_t *pkt_data = malloc(n);
+        if (!pkt_data) break;
+        memcpy(pkt_data, buf, n);
+        route_udp_packet(ml, pkt_data, n, &src);
+    }
+}
+
 void ml_net_io_task(void *arg) {
     microlink_t *ml = (microlink_t *)arg;
     ESP_LOGI(TAG, "Net I/O task started (Core %d)", xPortGetCoreID());
@@ -117,10 +139,15 @@ void ml_net_io_task(void *arg) {
 
         FD_ZERO(&read_fds);
 
-        /* Add DISCO UDP socket */
-        if (ml->disco_sock4 >= 0) {
-            FD_SET(ml->disco_sock4, &read_fds);
-            if (ml->disco_sock4 > max_fd) max_fd = ml->disco_sock4;
+        /* Add DISCO UDP sockets. Read once: a rebind replaces them. */
+        int sock4 = ml->disco_sock4, sock6 = ml->disco_sock6;
+        if (sock4 >= 0) {
+            FD_SET(sock4, &read_fds);
+            if (sock4 > max_fd) max_fd = sock4;
+        }
+        if (sock6 >= 0) {
+            FD_SET(sock6, &read_fds);
+            if (sock6 > max_fd) max_fd = sock6;
         }
 
         /* Add STUN socket (IPv4) */
@@ -151,27 +178,9 @@ void ml_net_io_task(void *arg) {
         }
         if (sel == 0) continue;  /* Timeout */
 
-        /* Process DISCO UDP socket. This socket carries every tunnelled
-         * packet, so drain it rather than taking one datagram per select()
-         * round: that put a full select() and a scheduler round trip in front
-         * of each packet. Bounded so one busy socket cannot starve the rest
-         * of the loop. */
-        if (ml->disco_sock4 >= 0 && FD_ISSET(ml->disco_sock4, &read_fds)) {
-            for (int drained = 0; drained < 32; drained++) {
-                struct sockaddr_in src_addr;
-                socklen_t addr_len = sizeof(src_addr);
-                int n = ml_recvfrom(ml->disco_sock4, udp_buf, sizeof(udp_buf),
-                                    MSG_DONTWAIT,
-                                    (struct sockaddr *)&src_addr, &addr_len);
-                if (n <= 0) break;
-                uint8_t *pkt_data = malloc(n);
-                if (!pkt_data) break;
-                memcpy(pkt_data, udp_buf, n);
-                uint32_t src_ip = ntohl(src_addr.sin_addr.s_addr);
-                uint16_t src_port = ntohs(src_addr.sin_port);
-                route_udp_packet(ml, pkt_data, n, src_ip, src_port);
-            }
-        }
+        /* Process DISCO UDP sockets */
+        if (sock4 >= 0 && FD_ISSET(sock4, &read_fds)) drain_disco_socket(ml, sock4, udp_buf, sizeof(udp_buf));
+        if (sock6 >= 0 && FD_ISSET(sock6, &read_fds)) drain_disco_socket(ml, sock6, udp_buf, sizeof(udp_buf));
 
         /* Process STUN socket (IPv4) */
         if (ml->stun_sock >= 0 && FD_ISSET(ml->stun_sock, &read_fds)) {
@@ -186,8 +195,7 @@ void ml_net_io_task(void *arg) {
                     ml_rx_packet_t pkt = {
                         .data = pkt_data,
                         .len = n,
-                        .src_ip = ntohl(src_addr.sin_addr.s_addr),
-                        .src_port = ntohs(src_addr.sin_port),
+                        .src = ml_ep_from_v4(ntohl(src_addr.sin_addr.s_addr), ntohs(src_addr.sin_port)),
                         .via_derp = false,
                     };
                     if (xQueueSend(ml->stun_rx_queue, &pkt, 0) != pdTRUE) {
@@ -210,8 +218,7 @@ void ml_net_io_task(void *arg) {
                     ml_rx_packet_t pkt = {
                         .data = pkt_data,
                         .len = n,
-                        .src_ip = 0,  /* IPv6 — use parse_response_ipv6 */
-                        .src_port = ntohs(src_addr6.sin6_port),
+                        .src = ml_ep_from_v6((const uint8_t *)&src_addr6.sin6_addr, ntohs(src_addr6.sin6_port)),
                         .via_derp = false,
                     };
                     if (xQueueSend(ml->stun_rx_queue, &pkt, 0) != pdTRUE) {

@@ -16,6 +16,7 @@
 #pragma once
 
 #include "microlink.h"
+#include "ml_endpoint.h"
 #include "ml_config_httpd.h"
 #include "ml_routes.h"
 #include "sdkconfig.h"
@@ -107,7 +108,7 @@ extern "C" {
 
 /* Protocol limits */
 #define ML_MAX_PEERS            CONFIG_ML_MAX_PEERS
-#define ML_MAX_ENDPOINTS        8
+#define ML_MAX_ENDPOINTS        12      /* IPv4 and IPv6 */
 #define ML_MAX_PACKET_SIZE      1500
 #define ML_DERP_MAX_FRAME       (ML_MAX_PACKET_SIZE + 64)
 
@@ -275,8 +276,7 @@ typedef struct {
 typedef struct {
     uint8_t *data;              /* Heap-allocated packet data */
     size_t len;                 /* Packet length */
-    uint32_t src_ip;            /* Source IP (for UDP packets) */
-    uint16_t src_port;          /* Source port (for UDP packets) */
+    ml_ep_t src;                /* Source address (for UDP packets) */
     uint8_t src_pubkey[32];     /* Source peer key (for DERP packets) */
     bool via_derp;              /* true if received via DERP, false if direct UDP */
 } ml_rx_packet_t;
@@ -313,11 +313,7 @@ typedef struct {
     char hostname[64];
     uint16_t derp_region;
     /* Endpoints */
-    struct {
-        uint32_t ip;
-        uint16_t port;
-        bool is_ipv6;
-    } endpoints[ML_MAX_ENDPOINTS];
+    ml_ep_t endpoints[ML_MAX_ENDPOINTS];
     int endpoint_count;
     bool online;                /* Node.Online from MapResponse */
     bool online_valid;          /* false when a patch omitted Online */
@@ -353,9 +349,7 @@ typedef struct {
      * reuses/updates this same per-endpoint state rather than registering
      * independent anonymous probes per endpoint per call. */
     struct {
-        uint32_t ip;
-        uint16_t port;
-        bool is_ipv6;
+        ml_ep_t ep;
         uint64_t last_ping_ms;
     } endpoints[ML_MAX_ENDPOINTS];
     int endpoint_count;
@@ -369,11 +363,10 @@ typedef struct {
     uint64_t last_upgrade_ms;       /* Last path upgrade attempt */
 
     /* Best direct path */
-    uint32_t best_ip;
-    uint16_t best_port;
+    ml_ep_t best;                   /* not set = none */
     bool has_direct_path;
-    uint32_t best_rtt_ms;           /* RTT of the last pong on best_ip:best_port */
-    uint64_t best_pong_ms;          /* when best_ip:best_port last answered */
+    uint32_t best_rtt_ms;           /* RTT of the last pong on best */
+    uint64_t best_pong_ms;          /* when best last answered */
     uint64_t last_full_ping_ms;     /* last round that pinged every endpoint */
 
     /* WireGuard peer index in wireguard-lwip */
@@ -740,6 +733,7 @@ void ml_wg_mgr_update_transport(microlink_t *ml);
 esp_err_t ml_stun_resolve_servers(microlink_t *ml);
 esp_err_t ml_stun_send_probe(microlink_t *ml, const char *server, uint16_t port);
 esp_err_t ml_stun_send_probe_to(microlink_t *ml, uint32_t server_ip, uint16_t port);
+bool ml_stun_have_server6(microlink_t *ml);
 esp_err_t ml_stun_send_probe_ipv6(microlink_t *ml, const uint8_t *server_ip6, uint16_t port);
 bool ml_stun_parse_response(const uint8_t *data, size_t len,
                              uint32_t *out_ip, uint16_t *out_port);

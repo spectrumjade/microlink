@@ -164,12 +164,12 @@ struct side {
 
 static struct side device_side, server_side;
 
-static err_t capture_udp(uint32_t dest_ip, uint16_t dest_port, const uint8_t *data, size_t len, void *ctx) {
+static err_t capture_udp(const ip_addr_t *dest_ip, uint16_t dest_port, const uint8_t *data, size_t len, void *ctx) {
 	struct side *s = ctx;
 	REQUIRE(len <= sizeof(s->wire));
 	memcpy(s->wire, data, len);
 	s->wire_len = len;
-	ip_addr_set_ip4_u32(&s->wire_ip, dest_ip);
+	s->wire_ip = *dest_ip;
 	s->wire_port = dest_port;
 	s->sent++;
 	return ERR_OK;
@@ -470,6 +470,40 @@ static void test_unauthenticated_packet_changes_nothing(void) {
 	CHECK(device_endpoint_is(&SERVER_ADDR, SERVER_PORT));
 }
 
+/* IPv6 underlay: the session moves to an IPv6 address (by a packet from it,
+ * and by being told to), sends there, and never takes a tunnel-internal one. */
+static void test_ipv6_endpoint(void) {
+	ip_addr_t v6, tailnet;
+	unsigned before;
+
+	IP_ADDR6(&v6, PP_HTONL(0x20010db8), 0, 0, PP_HTONL(7));
+	IP_ADDR6(&tailnet, PP_HTONL(0xfd7a115c), PP_HTONL(0xa1e00000), 0, PP_HTONL(7));
+
+	server_sends_data();
+	device_side.delivered = 0;
+	deliver(&device_side, server_side.wire, server_side.wire_len, &v6, ROAMED_PORT);
+	CHECK(device_side.delivered == 1);
+	CHECK(device_endpoint_is(&v6, ROAMED_PORT));
+
+	server_sends_data();
+	deliver(&device_side, server_side.wire, server_side.wire_len, &tailnet, ROAMED_PORT);
+	CHECK(device_endpoint_is(&v6, ROAMED_PORT));
+	CHECK(wireguardif_set_endpoint(&device_side.netif, server_index_on_device, &tailnet, 1) == ERR_ARG);
+
+	/* What the device sends goes to the IPv6 address */
+	before = device_side.sent;
+	clock_ms += 26000;
+	wireguardif_periodic(&device_side.netif);
+	CHECK(device_side.sent == before + 1);
+	CHECK(ip_addr_cmp(&device_side.wire_ip, &v6) && device_side.wire_port == ROAMED_PORT);
+
+	CHECK(wireguardif_set_endpoint(&device_side.netif, server_index_on_device, &SERVER_ADDR, SERVER_PORT) == ERR_OK);
+	CHECK(device_endpoint_is(&SERVER_ADDR, SERVER_PORT));
+	CHECK(wireguardif_set_endpoint(&device_side.netif, server_index_on_device, &v6, 9) == ERR_OK);
+	CHECK(device_endpoint_is(&v6, 9));
+	CHECK(wireguardif_set_endpoint(&device_side.netif, server_index_on_device, &SERVER_ADDR, SERVER_PORT) == ERR_OK);
+}
+
 int main(void) {
 	IP_ADDR4(&DEVICE_ADDR, 192, 168, 1, 10);
 	IP_ADDR4(&SERVER_ADDR, 203, 0, 113, 5);
@@ -481,6 +515,7 @@ int main(void) {
 	test_fresh_packet_still_roams();
 	test_replayed_keepalive_changes_nothing();
 	test_unauthenticated_packet_changes_nothing();
+	test_ipv6_endpoint();
 
 	wireguardif_shutdown(&device_side.netif);
 	wireguardif_free(&device_side.netif);

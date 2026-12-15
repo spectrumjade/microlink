@@ -56,9 +56,6 @@ bool wg_peer_allowed_source(struct wireguard_device *device, const struct wiregu
  * WireGuard netif (unbounded recursion -> stack overflow, triggerable by any
  * tailnet peer). IPv4-mapped/compatible IPv6 (::ffff:0:0/96, ::/96) is
  * rejected too, since it would hide an IPv4 address from the IPv4 checks.
- *
- * Note: wireguardif's output paths are IPv4-only, so it additionally refuses
- * every IPv6 endpoint (see wireguardif.c) until an IPv6 underlay exists.
  */
 bool wg_endpoint_is_valid_underlay(const ip_addr_t *addr);
 bool wg_endpoint_ip4_is_valid_underlay(uint32_t ip_host_order);
