@@ -33,7 +33,8 @@ typedef struct {
  * (100.64/10: the router is behind another NAT) and other special ones. */
 bool ml_portmap_ip_is_public(uint32_t ip);
 
-/* PCP: map a UDP port. The same nonce must be used to renew a mapping. */
+/* PCP: map a UDP port. The same nonce must be used to renew a mapping, or to
+ * remove it: external port and lifetime 0, also for NAT-PMP. */
 void ml_pcp_build_map(uint8_t out[ML_PCP_MAP_LEN], uint32_t client_ip, const uint8_t nonce[ML_PCP_NONCE_LEN],
                       uint16_t internal_port, uint16_t external_port, uint32_t lifetime_s);
 /* The *_parse_* functions return -1 if the packet isn't the answer to our
@@ -76,6 +77,9 @@ size_t ml_upnp_build_get_ip(char *out, size_t size, const ml_upnp_url_t *control
 size_t ml_upnp_build_add(char *out, size_t size, const ml_upnp_url_t *control, const char *type,
                          uint32_t client_ip, uint16_t internal_port, uint16_t external_port,
                          uint32_t lifetime_s);
+
+size_t ml_upnp_build_delete(char *out, size_t size, const ml_upnp_url_t *control, const char *type,
+                            uint16_t external_port);
 
 /* HTTP status of an answer (0 = malformed); body points past the headers */
 int ml_upnp_http_status(const char *msg, size_t len, const char **body);

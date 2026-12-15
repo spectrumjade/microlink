@@ -134,6 +134,9 @@ static void test_upnp_soap(void) {
     CHECK(strstr(b, "<NewInternalClient>10.13.37.140<") && strstr(b, "<NewLeaseDuration>7200<"));
     CHECK(ml_upnp_build_add(b, n, &c, type, 1, 51820, 40000, 7200) == 0 || strlen(b) < n);
     CHECK(ml_upnp_build_get_ip(b, 100, &c, type) == 0);
+    n = ml_upnp_build_delete(b, sizeof(b), &c, type, 40000);
+    check_request(b, n, "#DeletePortMapping\"\r\n");
+    CHECK(strstr(b, "<NewExternalPort>40000<") && strstr(b, "<NewProtocol>UDP<"));
 
     const char *body;
     const char *ans = "HTTP/1.0 200 OK\r\nServer: x\r\n\r\n<s:Body><u:R><NewExternalIPAddress>203.0.113.5</NewExternalIPAddress></u:R></s:Body>";

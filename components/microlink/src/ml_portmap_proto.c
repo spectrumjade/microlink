@@ -279,6 +279,14 @@ size_t ml_upnp_build_add(char *out, size_t size, const ml_upnp_url_t *control, c
     return build_soap(out, size, control, type, "AddPortMapping", args);
 }
 
+size_t ml_upnp_build_delete(char *out, size_t size, const ml_upnp_url_t *control, const char *type,
+                            uint16_t external_port) {
+    char args[160];
+    int n = snprintf(args, sizeof(args), "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort>"
+                     "<NewProtocol>UDP</NewProtocol>", external_port);
+    return fits(n, sizeof(args)) ? build_soap(out, size, control, type, "DeletePortMapping", args) : 0;
+}
+
 int ml_upnp_http_status(const char *msg, size_t len, const char **body) {
     const char *end = msg + len, *p = msg + 9;
     uint32_t status;

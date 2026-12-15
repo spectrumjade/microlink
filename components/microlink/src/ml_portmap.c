@@ -6,8 +6,8 @@
  *
  * Runs in its own low-priority task because UPnP needs blocking HTTP. The
  * stack is in PSRAM if there is some. Only the default gateway is asked and
- * believed. Mappings are leases and are not removed on stop: a restart gets
- * the same one again, and otherwise it runs out.
+ * believed. Mappings are leases: removed on stop, and if that isn't possible
+ * (power cut, other network) they run out.
  */
 #include "microlink_internal.h"
 #include "ml_portmap_proto.h"
@@ -72,6 +72,17 @@ static void publish(microlink_t *ml, uint32_t ip, uint16_t port, uint8_t method)
     } else {
         ESP_LOGI(TAG, "Port mapping gone");
     }
+}
+
+/* The router's UPnP service that granted the mapping */
+typedef struct {
+    ml_upnp_url_t control;
+    char type[ML_UPNP_TYPE_MAX];
+} upnp_t;
+
+/* ml is NULL while releasing the mapping on shutdown: then nothing aborts */
+static bool aborted(const microlink_t *ml) {
+    return ml && ml_shutdown_requested(ml);
 }
 
 static bool current_net(const microlink_t *ml, net_t *n) {
@@ -175,8 +186,8 @@ static bool try_datagram(microlink_t *ml, int method, const net_t *n, uint16_t w
 
 /* One request, one answer. buf holds the request and receives the answer.
  * Returns the HTTP status (0 = failed), and the body. */
-static int http(microlink_t *ml, const ml_upnp_url_t *url, char *buf, size_t req_len, const char **body, size_t *body_len) {
-    if (req_len == 0 || ml_shutdown_requested(ml)) return 0;
+static int http(const microlink_t *ml, const ml_upnp_url_t *url, char *buf, size_t req_len, const char **body, size_t *body_len) {
+    if (req_len == 0 || aborted(ml)) return 0;
     struct sockaddr_in to = addr_of(url->ip, url->port);
     uint64_t end = ml_get_time_ms() + HTTP_TIMEOUT_MS;
     int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP), status = 0;
@@ -203,7 +214,7 @@ static int http(microlink_t *ml, const ml_upnp_url_t *url, char *buf, size_t req
     }
 
     size_t len = 0;
-    for (uint64_t now; len < HTTP_MAX && (now = ml_get_time_ms()) < end && !ml_shutdown_requested(ml);) {
+    for (uint64_t now; len < HTTP_MAX && (now = ml_get_time_ms()) < end && !aborted(ml);) {
         recv_timeout(s, (uint32_t)(end - now));
         int n = recv(s, buf + len, HTTP_MAX - len, 0);
         if (n <= 0) break;      /* we asked for Connection: close */
@@ -246,10 +257,9 @@ static bool upnp_discover(microlink_t *ml, const net_t *n, char *buf, ml_upnp_ur
     return found;
 }
 
-static bool try_upnp(microlink_t *ml, const net_t *n, uint16_t want, ml_portmap_grant_t *out) {
+static bool try_upnp(microlink_t *ml, const net_t *n, uint16_t want, upnp_t *u, ml_portmap_grant_t *out) {
     bool ok = false;
-    ml_upnp_url_t desc, ctl;
-    char type[ML_UPNP_TYPE_MAX];
+    ml_upnp_url_t desc;
     const char *body;
     size_t len;
     char *buf = ml_psram_malloc(HTTP_MAX);
@@ -258,16 +268,16 @@ static bool try_upnp(microlink_t *ml, const net_t *n, uint16_t want, ml_portmap_
     /* A router can list several WAN connections, of which one is in use */
     for (int i = 0; i < 4 && !ok && !ml_shutdown_requested(ml); i++) {
         if (http(ml, &desc, buf, ml_upnp_build_get(buf, HTTP_MAX, &desc), &body, &len) != 200 ||
-            !ml_upnp_parse_description(body, len, i, &desc, type, &ctl)) break;
-        if (http(ml, &ctl, buf, ml_upnp_build_get_ip(buf, HTTP_MAX, &ctl, type), &body, &len) != 200 ||
+            !ml_upnp_parse_description(body, len, i, &desc, u->type, &u->control)) break;
+        if (http(ml, &u->control, buf, ml_upnp_build_get_ip(buf, HTTP_MAX, &u->control, u->type), &body, &len) != 200 ||
             !ml_upnp_parse_external_ip(body, len, &out->ip) || !ml_portmap_ip_is_public(out->ip)) continue;
 
         /* If the port is taken, try the next ones (so that we end up with the
          * same one after a restart), then any */
         for (int t = 0; t < 6 && !ok; t++) {
             uint16_t port = t < 4 && want <= 65000 ? (uint16_t)(want + t) : (uint16_t)(20000 + esp_random() % 40000);
-            size_t rl = ml_upnp_build_add(buf, HTTP_MAX, &ctl, type, n->ip, n->port, port, LEASE_S);
-            int status = http(ml, &ctl, buf, rl, &body, &len);
+            size_t rl = ml_upnp_build_add(buf, HTTP_MAX, &u->control, u->type, n->ip, n->port, port, LEASE_S);
+            int status = http(ml, &u->control, buf, rl, &body, &len);
             if (status == 200) {
                 out->port = port;
                 out->lifetime_s = LEASE_S;
@@ -284,9 +294,9 @@ out:
     return ok;
 }
 
-static bool try_method(microlink_t *ml, int method, const net_t *n, uint16_t want, ml_portmap_grant_t *g) {
+static bool try_method(microlink_t *ml, int method, const net_t *n, uint16_t want, upnp_t *u, ml_portmap_grant_t *g) {
     memset(g, 0, sizeof(*g));
-    bool ok = method == M_UPNP ? try_upnp(ml, n, want, g) : try_datagram(ml, method, n, want, g);
+    bool ok = method == M_UPNP ? try_upnp(ml, n, want, u, g) : try_datagram(ml, method, n, want, g);
     if (ok && !ml_portmap_ip_is_public(g->ip)) {
         ESP_LOGD(TAG, "%s: the router has no public address itself", METHOD_NAME[method]);
         return false;
@@ -294,11 +304,44 @@ static bool try_method(microlink_t *ml, int method, const net_t *n, uint16_t wan
     return ok && g->port != 0 && g->lifetime_s != 0;
 }
 
+/* Give the port back, so that it is closed when port mapping is turned off.
+ * Best effort: waits for an answer only briefly, the lease runs out anyway. */
+static void release(const microlink_t *ml, int method, const net_t *n, uint16_t external_port, const upnp_t *u) {
+    if (method == M_UPNP) {
+        const char *body;
+        size_t len;
+        char *buf = ml_psram_malloc(HTTP_MAX);
+        if (buf) http(NULL, &u->control, buf,
+                      ml_upnp_build_delete(buf, HTTP_MAX, &u->control, u->type, external_port), &body, &len);
+        free(buf);
+        return;
+    }
+    uint8_t req[ML_PCP_MAP_LEN], nonce[ML_PCP_NONCE_LEN], answer[64];
+    size_t req_len = method == M_PCP ? ML_PCP_MAP_LEN : ML_PMP_MAP_LEN;
+    if (method == M_PCP) {
+        pcp_nonce(ml, nonce);
+        ml_pcp_build_map(req, n->ip, nonce, n->port, 0, 0);
+    } else {
+        ml_pmp_build_map(req, n->port, 0, 0);
+    }
+    struct sockaddr_in gw = addr_of(n->gw, ML_PORTMAP_PORT);
+    int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s < 0) return;
+    recv_timeout(s, 250);
+    if (connect(s, (struct sockaddr *)&gw, sizeof(gw)) == 0) {
+        for (int i = 0; i < 2; i++) {
+            if (send(s, req, req_len, 0) < 0 || recv(s, answer, sizeof(answer), 0) > 0) break;
+        }
+    }
+    close(s);
+}
+
 /* ---- Task ---- */
 
 static void portmap_task(void *arg) {
     microlink_t *ml = arg;
     net_t net = { 0 };
+    upnp_t upnp = { 0 };
     int method = M_NONE;
     bool said_none = false;
     unsigned failures = 0;
@@ -328,10 +371,10 @@ static void portmap_task(void *arg) {
         /* Ask for the external port we have, else for our own number */
         uint16_t want = expires ? ml->portmap.port : net.port;
         ml_portmap_grant_t g;
-        bool ok = method != M_NONE && try_method(ml, method, &net, want, &g);
+        bool ok = method != M_NONE && try_method(ml, method, &net, want, &upnp, &g);
         for (int m = M_PCP; !ok && m <= M_UPNP && !ml_shutdown_requested(ml); m++) {
             if (m == method) continue;
-            ok = try_method(ml, m, &net, want, &g);
+            ok = try_method(ml, m, &net, want, &upnp, &g);
             if (ok) method = m;
         }
         now = ml_get_time_ms();
@@ -352,6 +395,11 @@ static void portmap_task(void *arg) {
         }
     }
 
+    net_t n;
+    if (expires && current_net(ml, &n) && n.ip == net.ip && n.gw == net.gw) {
+        release(ml, method, &net, ml->portmap.port, &upnp);
+        ESP_LOGI(TAG, "Port mapping released");
+    }
     ESP_LOGD(TAG, "Exiting, %u bytes of stack never used", (unsigned)uxTaskGetStackHighWaterMark(NULL));
     /* As ml_task_exit(): after this ml may be freed. The stack has caps. */
     __atomic_fetch_and(&ml->tasks_alive, ~ML_TASK_BIT_PORTMAP, __ATOMIC_RELEASE);
