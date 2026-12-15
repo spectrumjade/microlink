@@ -723,6 +723,16 @@ static inline void ml_wg_mgr_wake(microlink_t *ml) {
  * table wg_mgr publishes (wg_session_up_ip), so it is safe from any task;
  * the answer may be up to ~100 ms old. */
 bool ml_wg_mgr_peer_is_up(microlink_t *ml, uint32_t vpn_ip);
+
+/* Behind a NAT that varies the port per destination, the port STUN saw is of
+ * no use to peers. Guess that the router forwards our own port to us instead,
+ * as Tailscale does (EndpointSTUN4LocalPort); it costs one probe if not. */
+static inline bool ml_port_forward_guess(const microlink_t *ml, ml_ep_t *out) {
+    if (!ml->nat_mapping_varies || ml->stun_public_ip == 0 || ml->disco_local_port == 0 ||
+        ml->stun_public_port == ml->disco_local_port) return false;
+    *out = ml_ep_from_v4(ml->stun_public_ip, ml->disco_local_port);
+    return true;
+}
 /* Queue ML_PEER_REQ_HANDSHAKE / ML_PEER_REQ_CMM_ALL for the wg_mgr task.
  * Non-blocking and safe from any task. Application-facing code must use
  * this rather than touching peers[] or WireGuard state itself. */

@@ -1825,6 +1825,15 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
         count++;
     }
 
+    /* The public address with our own port, in case it is forwarded */
+    ml_ep_t fwd;
+    if (ml_port_forward_guess(ml, &fwd)) {
+        char fwd_str[ML_EP_STRLEN];
+        cJSON_AddItemToArray(ep_array, cJSON_CreateString(ml_ep_format(&fwd, fwd_str)));
+        cJSON_AddItemToArray(et_array, cJSON_CreateNumber(4));  /* EndpointSTUN4LocalPort */
+        count++;
+    }
+
     /* STUN public endpoint (IPv6) — only include if it's a real IPv6 address,
      * not an IPv4-mapped IPv6 (::ffff:x.x.x.x) which is redundant with IPv4. */
     if (ml->stun_has_ipv6) {
@@ -3306,7 +3315,7 @@ void ml_coord_task(void *arg) {
                             if (ml->stun_public_port != pub_port) {
                                 ml->nat_mapping_varies = true;
                                 ESP_LOGW(TAG, "Symmetric NAT detected: port %u vs %u "
-                                         "(direct connections unlikely)",
+                                         "(direct IPv4 connections unlikely)",
                                          ml->stun_public_port, pub_port);
                             } else {
                                 ml->nat_mapping_varies = false;

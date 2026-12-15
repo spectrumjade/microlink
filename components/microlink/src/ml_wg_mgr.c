@@ -1596,6 +1596,39 @@ static void disco_ping_best(microlink_t *ml, int peer_idx) {
     ESP_LOGD(TAG, "DISCO heartbeat -> %s via direct %s", p->hostname, ml_ep_format(&p->best, ebuf));
 }
 
+/* A peer pinged us from src. Remember the address, and unless a direct path
+ * is up already, ping it back: the peer's NAT is open to us there right now,
+ * and the address may be one nobody can advertise (a NAT that varies the port
+ * per destination). Tailscale: addCandidateEndpoint(). The ping was boxed by
+ * the peer's disco key, so only a tailnet peer gets here, and the address is
+ * only used once it answers a ping of ours. */
+static void disco_learn_endpoint(microlink_t *ml, int peer_idx, const ml_ep_t *src) {
+    ml_peer_t *p = &ml->peers[peer_idx];
+    if (!ep_usable(src) || !disco_can_send(ml, src)) return;
+
+    int slot = -1;
+    for (int i = 0; i < p->endpoint_count && i < ML_MAX_ENDPOINTS; i++) {
+        if (ml_ep_eq(&p->endpoints[i].ep, src)) { slot = i; break; }
+    }
+    if (slot < 0) {
+        /* Table full: reuse the last slot; the netmap restores what it held. */
+        slot = p->endpoint_count < ML_MAX_ENDPOINTS ? p->endpoint_count++ : ML_MAX_ENDPOINTS - 1;
+        p->endpoints[slot].ep = *src;
+        p->endpoints[slot].last_ping_ms = 0;
+        char ebuf[ML_EP_STRLEN];
+        ESP_LOGD(TAG, "Learned endpoint %s of %s from its ping", ml_ep_format(src, ebuf), p->hostname);
+    }
+
+    uint64_t now = ml_get_time_ms();
+    uint64_t last = p->endpoints[slot].last_ping_ms;
+    if (p->has_direct_path || (last != 0 && now - last < ML_DISCO_PING_INTERVAL_MS)) return;
+    uint8_t ping[256];
+    size_t ping_len = 0;
+    disco_build_ping(ml, peer_idx, disco_new_round(), src, ping, &ping_len);
+    disco_udp_sendto(ml, ping, ping_len, src);
+    p->endpoints[slot].last_ping_ms = now;
+}
+
 static void process_disco_ping(microlink_t *ml, const ml_rx_packet_t *pkt,
                                  const uint8_t *sender_disco_key,
                                  const uint8_t *decrypted, size_t decrypted_len) {
@@ -1667,6 +1700,8 @@ static void process_disco_ping(microlink_t *ml, const ml_rx_packet_t *pkt,
 
     ESP_LOGD(TAG, "PONG sent to %s (direct=%s, DERP=yes)",
              p->hostname, direct_sent ? "yes" : "no");
+
+    if (!pkt->via_derp) disco_learn_endpoint(ml, peer_idx, &pkt->src);
 }
 
 /* Point the peer's WireGuard endpoint at its (new or re-confirmed) best
@@ -2092,7 +2127,7 @@ static void disco_send_call_me_maybe(microlink_t *ml, int peer_idx) {
     ml_peer_t *p = &ml->peers[peer_idx];
 
     /* Build plaintext: [type(1)][version(1)][endpoints(N * 18)] */
-    uint8_t plaintext[2 + 3 * 18];  /* LAN, public IPv4, public IPv6 */
+    uint8_t plaintext[2 + 4 * 18];  /* LAN, public IPv4 (also with our own port), public IPv6 */
     int pt_len = 0;
     int ep_count = 0;
 
@@ -2148,6 +2183,15 @@ static void disco_send_call_me_maybe(microlink_t *ml, int peer_idx) {
                  (unsigned long)((pub_ip >> 16) & 0xFF),
                  (unsigned long)((pub_ip >> 8) & 0xFF),
                  (unsigned long)(pub_ip & 0xFF), pub_port);
+    }
+
+    /* 2b. The public address with our own port, see ml_port_forward_guess() */
+    ml_ep_t fwd;
+    if (ml_port_forward_guess(ml, &fwd)) {
+        memcpy(plaintext + pt_len, fwd.ip, 16); pt_len += 16;
+        plaintext[pt_len++] = (fwd.port >> 8) & 0xFF;
+        plaintext[pt_len++] = fwd.port & 0xFF;
+        ep_count++;
     }
 
     /* 3. Public IPv6 endpoint */
@@ -2360,6 +2404,16 @@ static void disco_periodic_probes(microlink_t *ml) {
             now - p->last_upgrade_ms > ML_DISCO_UPGRADE_INTERVAL_MS) {
             if (upgrade_probes_sent < DISCO_PROBES_PER_TICK) {
                 disco_ping_round(ml, i, false);
+                /* Relayed but in use: also ask the peer to ping us now. Both
+                 * NATs or firewalls only open when both ends send at about
+                 * the same time, and our addresses may have changed since
+                 * the last time. Never sent in reply to a CallMeMaybe, so
+                 * two peers can't loop. */
+                if (ml->wg_netif && p->wg_peer_index >= 0 &&
+                    wireguardif_peer_is_up((struct netif *)ml->wg_netif, (u8_t)p->wg_peer_index,
+                                           NULL, NULL) == ERR_OK) {
+                    disco_send_call_me_maybe(ml, i);
+                }
                 p->last_upgrade_ms = now;
                 upgrade_probes_sent++;
             }

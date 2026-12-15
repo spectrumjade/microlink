@@ -859,7 +859,12 @@ esp_err_t microlink_rebind(microlink_t *ml) {
     ml->disco_sock6 = -1;
     ml->stun_sock = -1;
     ml->stun_sock6 = -1;
-    ml->stun_has_ipv6 = false;      /* the new network may have none */
+    /* The new network has its own public address and NAT, and maybe no IPv6 */
+    ml->stun_has_ipv6 = false;
+    ml->stun_public_ip = 0;
+    ml->stun_public_port = 0;
+    ml->stun_nat_checked = false;
+    ml->nat_mapping_varies = false;
 
     /* Wait for net_io_task select() to cycle out (50ms timeout + margin) */
     vTaskDelay(pdMS_TO_TICKS(100));
