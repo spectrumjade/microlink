@@ -79,6 +79,18 @@ void ml_filter_set_local(uint32_t self_ip, const ml_route_t *routes, int n);
 void ml_filter_set_local6(const uint8_t self6[16], bool exit_node, const ml_route6_t *routes, int n);
 
 /*
+ * A TCP port on the device's own tailnet IPv4 address that every peer may
+ * connect to whatever the policy says (0 = none), like Tailscale's PeerAPI:
+ * the service behind it decides who may use it.
+ */
+void ml_filter_set_open_port(uint16_t port);
+
+/* Would the policy let src open a TCP connection to dst:port (host byte
+ * order)? For services that do their own access checks. True unless the
+ * filter is enforcing. */
+bool ml_filter_policy_allows_tcp(uint32_t src, uint32_t dst, uint16_t port);
+
+/*
  * Inbound IPv4 packet from the tunnel (full IP packet, len bytes).
  * Returns true if it may be delivered.
  */

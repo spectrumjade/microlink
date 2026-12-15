@@ -79,6 +79,7 @@ static ml_filter_stats_t s_stats;
 static uint32_t   s_self_ip;                    /* 0 = not known yet */
 static ml_route_t s_local_routes[ML_MAX_ROUTES];
 static int        s_nlocal_routes;
+static uint16_t   s_open_port;                  /* TCP, on s_self_ip only; 0 = none */
 static uint8_t    s_self6[16];
 static bool       s_self6_set;                  /* false: no IPv6 accepted at all */
 static bool       s_exit6;                      /* forward IPv6 to the internet (exit node) */
@@ -86,6 +87,8 @@ static ml_route6_t s_local_routes6[ML_MAX_ROUTES];
 static int        s_nlocal_routes6;
 
 /* ------------------------------------------------------------------------ */
+
+static bool policy_allows_locked(uint32_t src, uint32_t dst, uint8_t proto, bool has_port, uint16_t dport);
 
 static bool parse_ip4(const char *s, const char *end, uint32_t *out) {
     uint32_t v = 0;
@@ -368,6 +371,7 @@ void ml_filter_reset(void) {
     memset(&s_stats, 0, sizeof(s_stats));
     s_configured = false;
     s_self_ip = 0;
+    s_open_port = 0;
     s_nlocal_routes = 0;
     s_self6_set = false;
     s_exit6 = false;
@@ -395,6 +399,20 @@ void ml_filter_set_local(uint32_t self_ip, const ml_route_t *routes, int n) {
     if (n) memcpy(s_local_routes, routes, (size_t)n * sizeof(ml_route_t));
     s_nlocal_routes = n;
     FLT_UNLOCK();
+}
+
+void ml_filter_set_open_port(uint16_t port) {
+    FLT_LOCK();
+    s_open_port = port;
+    FLT_UNLOCK();
+}
+
+bool ml_filter_policy_allows_tcp(uint32_t src, uint32_t dst, uint16_t port) {
+    if (s_mode != ML_FILTER_MODE_ENFORCE) return true;
+    FLT_LOCK();
+    bool ok = policy_allows_locked(src, dst, PROTO_TCP, true, port);
+    FLT_UNLOCK();
+    return ok;
 }
 
 /* Parse one rule set. One that cannot be used (malformed, over
@@ -682,6 +700,9 @@ bool ml_filter_check_inbound(const uint8_t *pkt, size_t len, uint32_t now) {
     FLT_LOCK();
     if (!accept && proto == PROTO_UDP && flow_match_locked(src, rd16(pkt + ihl), dst, dport, now)) {
         accept = true; why = "udp reply";
+    }
+    if (!accept && proto == PROTO_TCP && s_open_port && dport == s_open_port && s_self_ip && dst == s_self_ip) {
+        accept = true; why = "open port";
     }
     /* Before the first policy nothing new gets in (Tailscale starts with an
      * allow-nothing filter too); replies and ICMP errors above still do. */

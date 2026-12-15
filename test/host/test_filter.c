@@ -350,6 +350,33 @@ int main(void) {
         CHECK(!in6(6, "fd7a:115c:a1e0::5", ME6, 22, SYN, 0));
     }
 
+    /* Open port: any peer, whatever the policy; TCP to our own address only */
+    {
+        ml_filter_reset();
+        ml_filter_init(ML_FILTER_MODE_ENFORCE);
+        ml_filter_set_local(ip(ME), NULL, 0);
+        CHECK(!in(6, "100.64.0.5", 1234, 8053, SYN, 0));
+        ml_filter_set_open_port(8053);
+        CHECK(in(6, "100.64.0.5", 1234, 8053, SYN, 0));
+        CHECK(!in(6, "100.64.0.5", 1234, 8054, SYN, 0));
+        CHECK(!in(17, "100.64.0.5", 1234, 8053, 0, 0));
+        ml_route_t lan = { .net = ip("10.0.0.0"), .len = 8 };
+        ml_filter_set_local(ip(ME), &lan, 1);
+        uint8_t b[64];
+        size_t n = pkt(b, 6, "100.64.0.5", "10.0.0.1", 1234, 8053, SYN, 0);
+        CHECK(!ml_filter_check_inbound(b, n, 1000));                      /* a routed host, not us */
+
+        /* Policy lookups for the service's own check */
+        CHECK(!ml_filter_policy_allows_tcp(ip("100.64.0.5"), 0, 53));     /* no policy yet */
+        apply("{\"PacketFilter\":["
+              "{\"SrcIPs\":[\"100.64.0.5\"],\"DstPorts\":[{\"IP\":\"0.0.0.0-9.255.255.255\",\"Ports\":{\"First\":0,\"Last\":65535}}]},"
+              "{\"SrcIPs\":[\"100.64.0.6\"],\"DstPorts\":[{\"IP\":\"" ME "\",\"Ports\":{\"First\":80,\"Last\":80}}]}]}");
+        CHECK(ml_filter_policy_allows_tcp(ip("100.64.0.5"), 0, 53));
+        CHECK(!ml_filter_policy_allows_tcp(ip("100.64.0.6"), 0, 53));
+        ml_filter_reset();
+        CHECK(!in(6, "100.64.0.5", 1234, 8053, SYN, 0));                  /* reset closes the port */
+    }
+
     if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     printf("all packet filter tests passed\n");
     return 0;

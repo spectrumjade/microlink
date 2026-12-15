@@ -91,6 +91,17 @@ typedef struct {
     /* Control plane transport. DEFAULT follows CONFIG_ML_CTRL_TLS. TLS
      * without CONFIG_ML_CTRL_TLS_SUPPORT makes microlink_init() fail. */
     ml_ctrl_transport_t ctrl_transport;
+
+    /* Exit node only: the TCP port of a DNS-over-HTTP service the
+     * application runs on the device's tailnet IPv4 address (RFC 8484 POST
+     * to /dns-query, plain HTTP: the tunnel encrypts). 0 = none.
+     * Tailscale clients send all their DNS to the exit node they use when
+     * its capability version is 26 or later, which MicroLink's is, so an
+     * exit node without this service leaves them without DNS. The port is
+     * advertised as the node's "peerapi4" service. As in Tailscale, peers
+     * reach it whatever the packet filter says, so the application must
+     * check each client with microlink_exit_dns_allowed(). */
+    uint16_t exit_dns_port;
 } microlink_config_t;
 
 /* Peer info (read-only snapshot) */
@@ -285,6 +296,17 @@ int microlink_get_derp_regions(const microlink_t *ml, microlink_derp_region_info
  * @return true if a name is known
  */
 bool microlink_get_self_dns_name(const microlink_t *ml, char *buf, size_t len);
+
+/**
+ * @brief May this peer use the exit node DNS service (exit_dns_port)?
+ *
+ * Tailscale's rule: yes if the tailnet policy lets the peer reach 0.0.0.0
+ * on TCP port 53, which a grant of internet access (autogroup:internet)
+ * includes.
+ *
+ * @param peer_ip The client's tailnet IPv4 address (host byte order)
+ */
+bool microlink_exit_dns_allowed(const microlink_t *ml, uint32_t peer_ip);
 
 /**
  * @brief Get the login URL of a pending interactive login

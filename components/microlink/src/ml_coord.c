@@ -1093,6 +1093,21 @@ static void add_hostinfo(microlink_t *ml, cJSON *root) {
         }
     }
 
+    /* Where clients using this exit node send their DNS (PeerAPI) */
+    if (ml->config.exit_dns_port && ml_routes_is_exit_node(ml->routes, ml->route_count)) {
+        cJSON *services = cJSON_AddArrayToObject(hostinfo, "Services");
+        const struct { const char *proto; int port; } svc[] = {
+            { "peerapi4", ml->config.exit_dns_port }, { "peerapi-dns-proxy", 1 },
+        };
+        for (int i = 0; services && i < 2; i++) {
+            cJSON *e = cJSON_CreateObject();
+            if (!e) break;
+            cJSON_AddStringToObject(e, "Proto", svc[i].proto);
+            cJSON_AddNumberToObject(e, "Port", svc[i].port);
+            cJSON_AddItemToArray(services, e);
+        }
+    }
+
     cJSON_AddItemToObject(root, "Hostinfo", hostinfo);
 }
 

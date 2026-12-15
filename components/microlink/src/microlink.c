@@ -442,6 +442,7 @@ microlink_t *microlink_init(const microlink_config_t *config) {
     if (ml->config.max_peers == 0) ml->config.max_peers = ML_MAX_PEERS;
     if (ml->config.max_peers > ML_MAX_PEERS) ml->config.max_peers = ML_MAX_PEERS;
     ml->config.enable_derp = true;  /* Always need DERP for relay */
+    ml_filter_set_open_port(config->exit_dns_port);
     ml->derp_region = config->derp_region ? config->derp_region : ML_DERP_REGION;
     if (config->derp_region) ESP_LOGI(TAG, "Preferred DERP region from config: %u", ml->derp_region);
 #ifdef CONFIG_ML_CTRL_STREAMING_MAP_FETCH
@@ -1079,6 +1080,10 @@ bool microlink_get_self_dns_name(const microlink_t *ml, char *buf, size_t len) {
     strncpy(buf, ml->self_dns_name, len - 1);
     buf[len - 1] = '\0';
     return buf[0] != '\0';
+}
+
+bool microlink_exit_dns_allowed(const microlink_t *ml, uint32_t peer_ip) {
+    return ml && ml->config.exit_dns_port && peer_ip && ml_filter_policy_allows_tcp(peer_ip, 0, 53);
 }
 
 int microlink_get_peer_count(const microlink_t *ml) {
