@@ -2127,7 +2127,7 @@ static void disco_send_call_me_maybe(microlink_t *ml, int peer_idx) {
     ml_peer_t *p = &ml->peers[peer_idx];
 
     /* Build plaintext: [type(1)][version(1)][endpoints(N * 18)] */
-    uint8_t plaintext[2 + 4 * 18];  /* LAN, public IPv4 (also with our own port), public IPv6 */
+    uint8_t plaintext[2 + 4 * 18];  /* LAN, public IPv4, forwarded port, public IPv6 */
     int pt_len = 0;
     int ep_count = 0;
 
@@ -2185,9 +2185,9 @@ static void disco_send_call_me_maybe(microlink_t *ml, int peer_idx) {
                  (unsigned long)(pub_ip & 0xFF), pub_port);
     }
 
-    /* 2b. The public address with our own port, see ml_port_forward_guess() */
+    /* 2b. A port the router forwards to us, else see ml_port_forward_guess() */
     ml_ep_t fwd;
-    if (ml_port_forward_guess(ml, &fwd)) {
+    if (ml_portmap_get(ml, &fwd, NULL) || ml_port_forward_guess(ml, &fwd)) {
         memcpy(plaintext + pt_len, fwd.ip, 16); pt_len += 16;
         plaintext[pt_len++] = (fwd.port >> 8) & 0xFF;
         plaintext[pt_len++] = fwd.port & 0xFF;
@@ -2502,6 +2502,7 @@ void ml_wg_mgr_task(void *arg) {
     uint64_t last_session_publish_ms = 0;
     bool derp_was_connected = false;
     bool stun_cmm_sent = false;  /* One-shot: send CMMs after first STUN result */
+    uint32_t portmap_gen = 0;
 
     while (!(xEventGroupGetBits(ml->events) & ML_EVT_SHUTDOWN_REQUEST)) {
         /* Process peer updates from coord task (and app-side requests) */
@@ -2520,6 +2521,13 @@ void ml_wg_mgr_task(void *arg) {
                          ml->peer_count);
             }
             derp_was_connected = derp_connected_now;
+        }
+
+        /* A new forwarded port is worth telling relayed peers about at once */
+        uint32_t gen = __atomic_load_n(&ml->portmap.generation, __ATOMIC_ACQUIRE);
+        if (gen != portmap_gen) {
+            portmap_gen = gen;
+            stun_cmm_sent = false;
         }
 
         /* After STUN completes, broadcast CallMeMaybe to all peers.

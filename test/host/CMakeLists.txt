@@ -93,6 +93,13 @@ add_executable(test_endpoint test_endpoint.c ${ML_SRC}/src/ml_endpoint.c)
 target_include_directories(test_endpoint PRIVATE ${ML_SRC}/include)
 add_test(NAME endpoint COMMAND test_endpoint)
 
+# Port mapping messages (no dependencies).
+add_executable(test_portmap test_portmap.c ${ML_SRC}/src/ml_portmap_proto.c)
+target_include_directories(test_portmap PRIVATE ${ML_SRC}/include)
+target_compile_options(test_portmap PRIVATE -fsanitize=address,undefined)
+target_link_options(test_portmap PRIVATE -fsanitize=address,undefined)
+add_test(NAME portmap COMMAND test_portmap)
+
 # Exit-node IPv6 masquerading (no dependencies).
 add_executable(test_nat66 test_nat66.c ${ML_SRC}/src/ml_nat66.c)
 target_include_directories(test_nat66 PRIVATE ${ML_SRC}/include)

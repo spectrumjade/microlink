@@ -165,7 +165,7 @@ esp_err_t microlink_factory_reset(void) {
 /* ============================================================================
  * Task Lifecycle
  *
- * The four worker tasks (net_io, derp_tx, coord, wg_mgr) hold a raw pointer
+ * The worker tasks (net_io, derp_tx, coord, wg_mgr, portmap) hold a raw pointer
  * to the context for their whole life. ml->tasks_alive has one bit per task:
  * microlink_start() sets it before creating the task, and the task clears it
  * in ml_task_exit() as its last access to the context. microlink_stop() waits
@@ -225,11 +225,12 @@ void ml_task_exit(microlink_t *ml, uint32_t task_bit) {
 }
 
 static void ml_describe_tasks(uint32_t mask, char *out, size_t out_len) {
-    snprintf(out, out_len, "%s%s%s%s",
+    snprintf(out, out_len, "%s%s%s%s%s",
              (mask & ML_TASK_BIT_NET_IO)  ? " net_io"  : "",
              (mask & ML_TASK_BIT_DERP_TX) ? " derp_tx" : "",
              (mask & ML_TASK_BIT_COORD)   ? " coord"   : "",
-             (mask & ML_TASK_BIT_WG_MGR)  ? " wg_mgr"  : "");
+             (mask & ML_TASK_BIT_WG_MGR)  ? " wg_mgr"  : "",
+             (mask & ML_TASK_BIT_PORTMAP) ? " portmap" : "");
 }
 
 /* Wait until every task has exited or timeout_ms passes. Returns the mask of
@@ -345,6 +346,7 @@ static void ml_release_run_resources(microlink_t *ml) {
     ml->stun_secondary_port = 0;
     ml->stun_nat_checked = false;
     ml->nat_mapping_varies = false;
+    memset(&ml->portmap, 0, sizeof(ml->portmap));
 
     if (ml->events) xEventGroupClearBits(ml->events, ML_EVT_ALL_BITS);
 }
@@ -704,7 +706,7 @@ esp_err_t microlink_start(microlink_t *ml) {
     if (stragglers) {
         /* A second generation of tasks would share the liveness bits with
          * the first, and the first to exit would clear the other's bit. */
-        char names[40];
+        char names[48];
         ml_describe_tasks(stragglers, names, sizeof(names));
         ESP_LOGE(TAG, "Cannot start: tasks from the previous run still running:%s "
                       "(call microlink_stop() again)", names);
@@ -822,6 +824,8 @@ skip_bsd_socket:
         }
     }
 
+    if (ml->config.port_mapping) ml_portmap_start(ml);
+
     /* WiFi is expected to be connected before microlink_start() is called.
      * Signal the event so coord/wg_mgr tasks proceed immediately. */
     xEventGroupSetBits(ml->events, ML_EVT_WIFI_CONNECTED);
@@ -865,6 +869,7 @@ esp_err_t microlink_rebind(microlink_t *ml) {
     ml->stun_public_port = 0;
     ml->stun_nat_checked = false;
     ml->nat_mapping_varies = false;
+    __atomic_store_n(&ml->portmap.restart, true, __ATOMIC_RELEASE);
 
     /* Wait for net_io_task select() to cycle out (50ms timeout + margin) */
     vTaskDelay(pdMS_TO_TICKS(100));
@@ -1000,7 +1005,7 @@ esp_err_t microlink_stop(microlink_t *ml) {
         /* Releasing anything now would pull it out from under a live task.
          * Keep everything; another microlink_stop() resumes the wait, and
          * microlink_destroy() parks the context instead of freeing it. */
-        char names[40];
+        char names[48];
         ml_describe_tasks(alive, names, sizeof(names));
         ESP_LOGE(TAG, "Stop timed out after %d ms; still running:%s", join_ms, names);
         return ESP_ERR_TIMEOUT;
@@ -1031,7 +1036,7 @@ void microlink_destroy(microlink_t *ml) {
 
     uint32_t alive = ml_tasks_alive(ml);
     if (alive) {
-        char names[40];
+        char names[48];
         ml_describe_tasks(alive, names, sizeof(names));
         ESP_LOGE(TAG, "Deferring free:%s still running", names);
         ml_orphan_park(ml);
@@ -1063,13 +1068,26 @@ static bool lan_netif_up(esp_netif_t *netif, void *arg) {
            esp_netif_get_ip_info(netif, &info) == ESP_OK && info.ip.addr != 0;
 }
 
-bool ml_lan_ipv4(uint32_t *ip_out) {
+bool ml_lan_ip_info(esp_netif_ip_info_t *out) {
     esp_netif_t *netif = esp_netif_get_default_netif();
     if (!netif || !lan_netif_up(netif, NULL)) netif = esp_netif_find_if(lan_netif_up, NULL);
+    return netif && esp_netif_get_ip_info(netif, out) == ESP_OK && out->ip.addr != 0;
+}
+
+bool ml_lan_ipv4(uint32_t *ip_out) {
     esp_netif_ip_info_t info;
-    if (!netif || esp_netif_get_ip_info(netif, &info) != ESP_OK || info.ip.addr == 0) return false;
+    if (!ml_lan_ip_info(&info)) return false;
     *ip_out = ntohl(info.ip.addr);
     return true;
+}
+
+const char *microlink_get_port_mapping(const microlink_t *ml, uint32_t *ip, uint16_t *port) {
+    ml_ep_t ep;
+    const char *method;
+    if (!ml || !ml_portmap_get(ml, &ep, &method)) return NULL;
+    if (ip) *ip = ml_ep_v4(&ep);
+    if (port) *port = ep.port;
+    return method;
 }
 
 uint32_t microlink_get_vpn_ip(const microlink_t *ml) {

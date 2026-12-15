@@ -12,6 +12,8 @@ set(SRCS
     "src/ml_filter.c"
     "src/ml_routes.c"
     "src/ml_endpoint.c"
+    "src/ml_portmap.c"
+    "src/ml_portmap_proto.c"
     "src/ml_nat66.c"
     "src/ml_ota.c"
     "src/ml_tcp.c"

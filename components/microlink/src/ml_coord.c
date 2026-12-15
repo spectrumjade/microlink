@@ -1825,12 +1825,14 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
         count++;
     }
 
-    /* The public address with our own port, in case it is forwarded */
+    /* A port the router forwards to us; else the public address with our own
+     * port, in case that is forwarded */
     ml_ep_t fwd;
-    if (ml_port_forward_guess(ml, &fwd)) {
+    bool mapped = ml_portmap_get(ml, &fwd, NULL);
+    if (mapped || ml_port_forward_guess(ml, &fwd)) {
         char fwd_str[ML_EP_STRLEN];
         cJSON_AddItemToArray(ep_array, cJSON_CreateString(ml_ep_format(&fwd, fwd_str)));
-        cJSON_AddItemToArray(et_array, cJSON_CreateNumber(4));  /* EndpointSTUN4LocalPort */
+        cJSON_AddItemToArray(et_array, cJSON_CreateNumber(mapped ? 3 : 4));  /* EndpointPortmapped, EndpointSTUN4LocalPort */
         count++;
     }
 
@@ -2888,7 +2890,7 @@ static int do_read_initial_netmap(microlink_t *ml, ml_noise_state_t *noise) {
  * Uses H2 stream 7. Response body is discarded (only HTTP status matters).
  * Returns 0 on success, -1 on send failure. */
 static int do_send_endpoint_update(microlink_t *ml, ml_noise_state_t *noise) {
-    if (ml->stun_public_ip == 0 && !ml->stun_has_ipv6) {
+    if (ml->stun_public_ip == 0 && !ml->stun_has_ipv6 && !ml_portmap_get(ml, NULL, NULL)) {
         ESP_LOGD(TAG, "No STUN endpoints yet, skipping endpoint update");
         return 0;  /* Nothing to send */
     }
@@ -3284,6 +3286,13 @@ void ml_coord_task(void *arg) {
                     ESP_LOGW(TAG, "Control plane watchdog timeout");
                     state = COORD_RECONNECTING;
                     break;
+                }
+
+                /* The router granted us a port, or a mapping ran out */
+                uint32_t portmap_gen = __atomic_load_n(&ml->portmap.generation, __ATOMIC_ACQUIRE);
+                if (portmap_gen != ml->portmap.advertised) {
+                    ml->portmap.advertised = portmap_gen;
+                    do_send_endpoint_update(ml, &noise);
                 }
 
                 /* Check for STUN response in queue (IPv4 or IPv6) */

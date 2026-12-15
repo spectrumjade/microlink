@@ -16,6 +16,7 @@
 #pragma once
 
 #include "microlink.h"
+#include "esp_netif.h"
 #include "ml_endpoint.h"
 #include "ml_config_httpd.h"
 #include "ml_routes.h"
@@ -257,8 +258,10 @@ typedef struct {
 #define ML_TASK_BIT_DERP_TX         (1u << 1)
 #define ML_TASK_BIT_COORD           (1u << 2)
 #define ML_TASK_BIT_WG_MGR          (1u << 3)
+#define ML_TASK_BIT_PORTMAP         (1u << 4)   /* optional, ml_portmap.c */
 #define ML_TASK_BIT_ALL             (ML_TASK_BIT_NET_IO | ML_TASK_BIT_DERP_TX | \
-                                     ML_TASK_BIT_COORD  | ML_TASK_BIT_WG_MGR)
+                                     ML_TASK_BIT_COORD  | ML_TASK_BIT_WG_MGR | \
+                                     ML_TASK_BIT_PORTMAP)
 
 /* ============================================================================
  * Queue Message Types
@@ -587,6 +590,17 @@ struct microlink_s {
     uint16_t stun_public_port6;     /* Our public IPv6 port from STUN */
     bool stun_has_ipv6;             /* true if IPv6 STUN result available */
 
+    /* Port the router forwards to us (ml_portmap.c); read it with
+     * ml_portmap_get(). generation changes with every new or lost mapping. */
+    struct {
+        uint32_t ip;                /* host byte order, 0 = none */
+        uint16_t port;
+        uint8_t method;
+        bool restart;               /* rebind: start over on the new network */
+        uint32_t generation;
+        uint32_t advertised;        /* coord: last generation sent to the control plane */
+    } portmap;
+
     /* Symmetric NAT detection */
     uint16_t stun_secondary_port;   /* Mapped port from second STUN server */
     bool stun_nat_checked;          /* true if symmetric NAT check completed */
@@ -698,6 +712,12 @@ void ml_ota_confirm(void);         /* on CONNECTED: keep the new firmware */
  * directly: the default interface if it is one, else the first that is up.
  * Advertised as the "Local" endpoint. False if there is none. */
 bool ml_lan_ipv4(uint32_t *ip_out);
+bool ml_lan_ip_info(esp_netif_ip_info_t *out);      /* the same interface, with its gateway */
+
+/* ml_portmap.c: ask the router for a port, in a task of its own */
+void ml_portmap_start(microlink_t *ml);
+/* The current mapping, from any task. out and method may be NULL. */
+bool ml_portmap_get(const microlink_t *ml, ml_ep_t *out, const char **method);
 
 /* ml_net_io.c */
 void ml_net_io_task(void *arg);

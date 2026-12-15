@@ -102,6 +102,11 @@ typedef struct {
      * reach it whatever the packet filter says, so the application must
      * check each client with microlink_exit_dns_allowed(). */
     uint16_t exit_dns_port;
+
+    /* Ask the router to forward a UDP port to this node (PCP, NAT-PMP or
+     * UPnP), as Tailscale clients do, for direct connections through NATs
+     * that hole punching can't get through. Needs WiFi or Ethernet. */
+    bool port_mapping;
 } microlink_config_t;
 
 /* Peer info (read-only snapshot) */
@@ -307,6 +312,15 @@ bool microlink_get_self_dns_name(const microlink_t *ml, char *buf, size_t len);
  * @param peer_ip The client's tailnet IPv4 address (host byte order)
  */
 bool microlink_exit_dns_allowed(const microlink_t *ml, uint32_t peer_ip);
+
+/**
+ * @brief The port the router currently forwards to us (port_mapping)
+ *
+ * @param ip Receives the router's public IPv4 address (host byte order)
+ * @param port Receives the public UDP port
+ * @return "PCP", "NAT-PMP" or "UPnP"; NULL if there is no mapping
+ */
+const char *microlink_get_port_mapping(const microlink_t *ml, uint32_t *ip, uint16_t *port);
 
 /**
  * @brief Get the login URL of a pending interactive login
