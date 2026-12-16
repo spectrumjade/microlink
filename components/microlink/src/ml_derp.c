@@ -31,7 +31,7 @@
 #include <sys/select.h>
 #include <unistd.h>
 #if CONFIG_ML_DERP_VERIFY_CERT
-#include "esp_crt_bundle.h"
+#include "ml_tls_verify.h"
 #elif !defined(CONFIG_MBEDTLS_CERTIFICATE_BUNDLE)
 /* ML_DERP_VERIFY_CERT depends on the bundle, so turning the bundle off
  * silently turns relay certificate checking off as well. Say so. */
@@ -926,7 +926,7 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
     /* Verify the relay certificate against ESP-IDF's CA bundle; the host name
      * is checked via mbedtls_ssl_set_hostname() below. */
     mbedtls_ssl_conf_authmode(&ml->derp.ssl_conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-    if (esp_crt_bundle_attach(&ml->derp.ssl_conf) != ESP_OK) {
+    if (ml_tls_verify_attach(&ml->derp.ssl_conf) != ESP_OK) {
         ESP_LOGE(TAG, "TLS setup failed: could not attach the CA bundle");
         derp_tls_abort(ml, sock);
         return ESP_FAIL;
